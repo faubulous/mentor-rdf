@@ -1,0 +1,36 @@
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix : <file://valid-anonymous-union.ttl#> .
+
+# In this scenario, the same union of classes is written in several places, as BFO does in the
+# restrictions of its classes: each one is an anonymous class of its own. Every member of such a
+# union is a sub class of it by its definition alone, so that is not worth inferring. A union that
+# is a named class, or that a named class is equivalent to, is a super class worth knowing.
+:Agent a owl:Class ;
+    owl:unionOf ( :Person :Organization ) .
+
+:Party a owl:Class ;
+    owl:equivalentClass [
+        a owl:Class ;
+        owl:unionOf ( :Person :Organization )
+    ] .
+
+:Person a owl:Class ;
+    rdfs:subClassOf [
+        a owl:Restriction ;
+        owl:onProperty :knows ;
+        owl:allValuesFrom [
+            a owl:Class ;
+            owl:unionOf ( :Person :Organization )
+        ]
+    ] .
+
+:Organization a owl:Class ;
+    rdfs:subClassOf [
+        a owl:Restriction ;
+        owl:onProperty :employs ;
+        owl:allValuesFrom [
+            a owl:Class ;
+            owl:unionOf ( :Person :Organization )
+        ]
+    ] .

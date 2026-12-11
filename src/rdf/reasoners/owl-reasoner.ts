@@ -152,7 +152,12 @@ export class OwlReasoner extends ShaclReasoner {
                         continue;
                     }
 
-                    this.store.add(quad(c, rdfs.subClassOf, s, this.targetGraph));
+                    // A member is a sub class of an anonymous union by the definition of the union
+                    // alone. Ontologies such as BFO repeat the same union as a new blank node in
+                    // each restriction, so these inferences would only list copies of it.
+                    if (s.termType == "NamedNode") {
+                        this.store.add(quad(c, rdfs.subClassOf, s, this.targetGraph));
+                    }
 
                     for (let es of equivalentSubjects) {
                         this.store.add(quad(c, rdfs.subClassOf, es, this.targetGraph));
