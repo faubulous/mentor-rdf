@@ -3,22 +3,6 @@ import { IriShape } from "./iri-shape";
 import { IriShapeMatch } from "./iri-shape-match";
 
 /**
- * The IRI shapes that apply nearest to a class: how many `rdfs:subClassOf` steps away their target
- * class is, and the shapes there.
- */
-interface ClassMatch {
-    /**
-     * The number of steps from the class up to the target class; 0 when the class is targeted itself.
-     */
-    readonly distance: number;
-
-    /**
-     * The shapes that target a class at that distance.
-     */
-    readonly shapes: ReadonlySet<IriShape>;
-}
-
-/**
  * The IRI shapes of the profiles that apply to a document, and which of them names a resource.
  */
 export class IriShapeSet {
@@ -89,106 +73,151 @@ export class IriShapeSet {
     }
 
     /**
-     * Create a function that finds the shape naming a resource by its types. The shape whose target
-     * class is nearest to one of the types wins: the type itself, then its super classes step by
-     * step. The results per class are kept for the life of the function, so create one per run over
-     * a document and class hierarchy.
+     * Create a function that finds the shape naming a resource by its types. A shape applies when
+     * it targets one of the types or one of their super classes. Of those, the shapes with the most
+     * specific target classes win: a target class loses to each of its subclasses. Target classes
+     * that are not related, or that are equivalent through a cycle, are equally specific. The class
+     * hierarchy is read once per class for the life of the function, so create one per run over a
+     * document and class hierarchy.
      * @param getSuperClasses Gives the direct super classes of a class.
      * @returns The function: the shape for the IRIs of the types of a resource, the shapes that
      * apply equally, or `undefined` when none does.
      */
     createMatcher(getSuperClasses: (classIri: string) => Iterable<string>): (types: readonly string[]) => IriShapeMatch | undefined {
-        const known = new Map<string, ClassMatch | undefined>();
-        // Matches combined from types at an equal distance are new objects each time; a weak map
-        // lets their results go with them.
-        const results = new WeakMap<ClassMatch, IriShapeMatch>();
+        const ancestorsByTarget = new Map<string, ReadonlySet<string>>();
+        const matchesByType = new Map<string, { targets: readonly string[]; match: IriShapeMatch | undefined }>();
+
+        const getAncestors = (targetClass: string): ReadonlySet<string> => {
+            let ancestors = ancestorsByTarget.get(targetClass);
+
+            if (!ancestors) {
+                ancestors = IriShapeSet._getAncestors(targetClass, getSuperClasses);
+                ancestorsByTarget.set(targetClass, ancestors);
+            }
+
+            return ancestors;
+        };
+
+        const matchType = (type: string) => {
+            let typeMatch = matchesByType.get(type);
+
+            if (!typeMatch) {
+                const reached = this._getNearestTargets(type, getSuperClasses, getAncestors);
+                const targets = IriShapeSet._getMostSpecific(reached, getAncestors);
+
+                typeMatch = { targets, match: this._getMatch(targets) };
+                matchesByType.set(type, typeMatch);
+            }
+
+            return typeMatch;
+        };
 
         return types => {
-            let nearest: ClassMatch | undefined;
-
-            for (const type of types) {
-                if (!known.has(type)) {
-                    known.set(type, this._matchClass(type, getSuperClasses));
-                }
-
-                nearest = IriShapeSet._getNearer(nearest, known.get(type));
+            if (types.length === 1) {
+                return matchType(types[0]).match;
             }
 
-            if (!nearest) {
-                return undefined;
-            }
+            const targets = new Set(types.flatMap(type => matchType(type).targets));
 
-            let result = results.get(nearest);
-
-            if (!result) {
-                result = IriShapeSet._getMatch(nearest);
-                results.set(nearest, result);
-            }
-
-            return result;
+            return this._getMatch(IriShapeSet._getMostSpecific([...targets], getAncestors));
         };
     }
 
     /**
-     * Get the result of a match: its one shape, or the shapes that apply equally.
-     * @param match The match.
-     * @returns The result.
+     * Find the target classes nearest to a class: the class itself or the super classes reached
+     * without passing another target class, since the classes above a target class are less
+     * specific than it. The target classes equivalent to those, through a cycle, are added.
+     * @param classIri The class.
+     * @param getSuperClasses Gives the direct super classes of a class.
+     * @param getAncestors Gives the direct and indirect super classes of a target class.
+     * @returns The target classes, each once.
      */
-    private static _getMatch(match: ClassMatch): IriShapeMatch {
-        const shapes = [...match.shapes];
+    private _getNearestTargets(classIri: string, getSuperClasses: (classIri: string) => Iterable<string>, getAncestors: (targetClass: string) => ReadonlySet<string>): string[] {
+        const visited = new Set<string>([classIri]);
+        const pending = [classIri];
+        const targets = new Set<string>();
+
+        while (pending.length > 0) {
+            const current = pending.pop()!;
+
+            if (this._shapesByClass.has(current)) {
+                targets.add(current);
+
+                continue;
+            }
+
+            for (const superClass of getSuperClasses(current)) {
+                if (!visited.has(superClass)) {
+                    visited.add(superClass);
+                    pending.push(superClass);
+                }
+            }
+        }
+
+        for (const target of [...targets]) {
+            for (const ancestor of getAncestors(target)) {
+                if (this._shapesByClass.has(ancestor) && getAncestors(ancestor).has(target)) {
+                    targets.add(ancestor);
+                }
+            }
+        }
+
+        return [...targets];
+    }
+
+    /**
+     * Get the result of a match: the one shape that targets the classes, or the shapes that apply
+     * equally.
+     * @param targets The most specific target classes that apply to a resource.
+     * @returns The result, or `undefined` when no class is targeted.
+     */
+    private _getMatch(targets: readonly string[]): IriShapeMatch | undefined {
+        const shapes = [...new Set(targets.flatMap(target => this._shapesByClass.get(target) ?? []))];
+
+        if (shapes.length === 0) {
+            return undefined;
+        }
 
         return shapes.length === 1 ? { kind: 'shape', shape: shapes[0] } : { kind: 'conflict', shapes };
     }
 
     /**
-     * Find the shapes nearest to a class by walking up its super classes level by level.
-     * @param classIri The class.
-     * @param getSuperClasses Gives the direct super classes of a class.
-     * @returns The nearest shapes, or `undefined` when no shape targets the class or its ancestors.
+     * Get the classes that no other class of a list is more specific than: those that are not a
+     * super class of another class of the list, unless that class is also a super class of them.
+     * @param classes The classes, each once.
+     * @param getAncestors Gives the direct and indirect super classes of a class of the list.
+     * @returns The most specific classes, in the order of the list.
      */
-    private _matchClass(classIri: string, getSuperClasses: (classIri: string) => Iterable<string>): ClassMatch | undefined {
-        const visited = new Set<string>([classIri]);
-        let level = [classIri];
-
-        for (let distance = 0; level.length > 0; distance++) {
-            const shapes = new Set(level.flatMap(levelClass => this._shapesByClass.get(levelClass) ?? []));
-
-            if (shapes.size > 0) {
-                return { distance, shapes };
-            }
-
-            const next: string[] = [];
-
-            for (const levelClass of level) {
-                for (const superClass of getSuperClasses(levelClass)) {
-                    if (!visited.has(superClass)) {
-                        visited.add(superClass);
-                        next.push(superClass);
-                    }
-                }
-            }
-
-            level = next;
+    private static _getMostSpecific(classes: readonly string[], getAncestors: (classIri: string) => ReadonlySet<string>): string[] {
+        if (classes.length < 2) {
+            return [...classes];
         }
 
-        return undefined;
+        return classes.filter(general => !classes.some(specific => specific !== general
+            && getAncestors(specific).has(general)
+            && !getAncestors(general).has(specific)));
     }
 
     /**
-     * Combine two matches: the nearer one, or the shapes of both at an equal distance.
-     * @param first A match.
-     * @param second Another match.
-     * @returns The combined match.
+     * Get the direct and indirect super classes of a class. The class is among them only when it is
+     * its own super class through a cycle.
+     * @param classIri The class.
+     * @param getSuperClasses Gives the direct super classes of a class.
+     * @returns The super classes.
      */
-    private static _getNearer(first: ClassMatch | undefined, second: ClassMatch | undefined): ClassMatch | undefined {
-        if (!first || !second) {
-            return first ?? second;
+    private static _getAncestors(classIri: string, getSuperClasses: (classIri: string) => Iterable<string>): ReadonlySet<string> {
+        const ancestors = new Set<string>();
+        const pending = [classIri];
+
+        while (pending.length > 0) {
+            for (const superClass of getSuperClasses(pending.pop()!)) {
+                if (!ancestors.has(superClass)) {
+                    ancestors.add(superClass);
+                    pending.push(superClass);
+                }
+            }
         }
 
-        if (first.distance !== second.distance) {
-            return first.distance < second.distance ? first : second;
-        }
-
-        return { distance: first.distance, shapes: new Set([...first.shapes, ...second.shapes]) };
+        return ancestors;
     }
 }

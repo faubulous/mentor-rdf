@@ -7,10 +7,11 @@ const EX = 'https://example.org/';
 
 /**
  * The super classes of the test hierarchy: Pump ⊑ Equipment ⊑ Thing, Valve ⊑ Equipment,
- * Sensor ⊑ Device, and a cycle A ⊑ B ⊑ A.
+ * Motor ⊑ Equipment with a redundant Motor ⊑ Thing, Sensor ⊑ Device, and a cycle A ⊑ B ⊑ A.
  */
 const SUPER_CLASSES: Readonly<Record<string, string[]>> = {
     [`${EX}Pump`]: [`${EX}Equipment`],
+    [`${EX}Motor`]: [`${EX}Thing`, `${EX}Equipment`],
     [`${EX}Valve`]: [`${EX}Equipment`],
     [`${EX}Equipment`]: [`${EX}Thing`],
     [`${EX}Sensor`]: [`${EX}Device`],
@@ -56,19 +57,31 @@ describe("IriShapeSet", () => {
         expect(match([EQUIPMENT], 'Sensor')).toBeUndefined();
     });
 
-    it('prefers the shape whose target is nearest', () => {
+    it('prefers the shape whose target is most specific', () => {
         expect(match([THING, EQUIPMENT, PUMP], 'Pump')).toEqual(['pump']);
         expect(match([THING, EQUIPMENT], 'Valve')).toEqual(['equipment']);
-        expect(match([THING, DEVICE], 'Valve', 'Sensor')).toEqual(['device']);
+    });
+
+    it('prefers the shape of a subclass when a resource is also typed with its super class', () => {
+        expect(match([EQUIPMENT, PUMP], 'Pump', 'Equipment')).toEqual(['pump']);
+        expect(match([EQUIPMENT, PUMP], 'Equipment', 'Pump')).toEqual(['pump']);
+        expect(match([THING, EQUIPMENT], 'Pump', 'Thing')).toEqual(['equipment']);
+    });
+
+    it('judges specificity by the hierarchy, not by the number of steps', () => {
+        expect(match([THING, EQUIPMENT], 'Motor')).toEqual(['equipment']);
     });
 
     it('reports shapes that apply equally', () => {
         expect(match([EQUIPMENT, DEVICE], 'Pump', 'Sensor')).toEqual(['equipment', 'device']);
+        expect(match([THING, DEVICE], 'Valve', 'Sensor')).toEqual(['thing', 'device']);
         expect(match([EQUIPMENT, createTargetingShape('other', 'Equipment')], 'Pump')).toEqual(['equipment', 'other']);
     });
 
-    it('stops at cycles in the hierarchy', () => {
+    it('stops at cycles in the hierarchy, and takes the classes of a cycle as equally specific', () => {
         expect(match([THING], 'A')).toBeUndefined();
+        expect(match([createTargetingShape('a', 'A'), createTargetingShape('b', 'B')], 'A')).toEqual(['a', 'b']);
+        expect(match([createTargetingShape('a', 'A')], 'B')).toEqual(['a']);
     });
 
     it('is empty without shapes', () => {
