@@ -103,6 +103,9 @@ export class IriShapeSet {
      */
     createMatcher(getSuperClasses: (classIri: string) => Iterable<string>): (types: readonly string[]) => IriShapeMatch | undefined {
         const known = new Map<string, ClassMatch | undefined>();
+        // Matches combined from types at an equal distance are new objects each time; a weak map
+        // lets their results go with them.
+        const results = new WeakMap<ClassMatch, IriShapeMatch>();
 
         return types => {
             let nearest: ClassMatch | undefined;
@@ -119,10 +122,26 @@ export class IriShapeSet {
                 return undefined;
             }
 
-            const shapes = [...nearest.shapes];
+            let result = results.get(nearest);
 
-            return shapes.length === 1 ? { kind: 'shape', shape: shapes[0] } : { kind: 'conflict', shapes };
+            if (!result) {
+                result = IriShapeSet._resultOf(nearest);
+                results.set(nearest, result);
+            }
+
+            return result;
         };
+    }
+
+    /**
+     * Get the result of a match: its one shape, or the shapes that apply equally.
+     * @param match The match.
+     * @returns The result.
+     */
+    private static _resultOf(match: ClassMatch): IriShapeMatch {
+        const shapes = [...match.shapes];
+
+        return shapes.length === 1 ? { kind: 'shape', shape: shapes[0] } : { kind: 'conflict', shapes };
     }
 
     /**

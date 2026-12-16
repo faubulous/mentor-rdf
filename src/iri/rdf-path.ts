@@ -55,10 +55,21 @@ export class RdfPath {
      * Follow the path from a term.
      * @param start The term the path starts at.
      * @param graph The statements the path is followed in.
-     * @returns The terms at the end of the path, each once, in the order they were found.
+     * @returns The terms at the end of the path, each once, in the order they were found. Do not
+     * change the array: for a path of one step that reaches at most one term, it is the array of
+     * the index itself, so that the common case of a slot reading one value allocates nothing.
      */
-    evaluate(start: rdfjs.Term, graph: QuadIndex): rdfjs.Term[] {
-        let current: rdfjs.Term[] = [start];
+    evaluate(start: rdfjs.Term, graph: QuadIndex): readonly rdfjs.Term[] {
+        if (this.steps.length === 1) {
+            const step = this.steps[0];
+            const reached = step.inverse ? graph.getSubjects(step.predicate, start) : graph.getObjects(start, step.predicate);
+
+            if (reached.length <= 1) {
+                return reached;
+            }
+        }
+
+        let current: readonly rdfjs.Term[] = [start];
 
         for (const step of this.steps) {
             const next = new Map<string, rdfjs.Term>();

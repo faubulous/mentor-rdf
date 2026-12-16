@@ -2,6 +2,11 @@ import * as rdfjs from "@rdfjs/types";
 import { RDF } from "../ontologies";
 
 /**
+ * The result of a lookup that finds nothing; one array for all lookups.
+ */
+const NONE: readonly never[] = Object.freeze([]);
+
+/**
  * The statements about one subject in a {@link QuadIndex}.
  */
 interface SubjectEntry {
@@ -42,9 +47,15 @@ export class QuadIndex {
     private readonly _inverse = new Map<string, Map<string, rdfjs.Term[]>>();
 
     /**
-     * The keys of the terms looked up while reads are recorded, see {@link recordReads}.
+     * The keys of the terms looked up while reads are recorded, see {@link recordReads}. Nested
+     * recordings share it: each reads its part from where it started.
      */
-    private _reads: Set<string> | undefined;
+    private readonly _reads: string[] = [];
+
+    /**
+     * The number of recordings running, see {@link recordReads}.
+     */
+    private _recordings = 0;
 
     /**
      * Create an index over quads.
@@ -65,9 +76,11 @@ export class QuadIndex {
     getObjects(subject: rdfjs.Term, predicate: string): readonly rdfjs.Term[] {
         const key = QuadIndex.getTermKey(subject);
 
-        this._reads?.add(key);
+        if (this._recordings > 0) {
+            this._reads.push(key);
+        }
 
-        return this._subjects.get(key)?.objects.get(predicate) ?? [];
+        return this._subjects.get(key)?.objects.get(predicate) ?? NONE;
     }
 
     /**
@@ -79,32 +92,63 @@ export class QuadIndex {
     getSubjects(predicate: string, object: rdfjs.Term): readonly rdfjs.Term[] {
         const key = QuadIndex.getTermKey(object);
 
-        this._reads?.add(key);
+        if (this._recordings > 0) {
+            this._reads.push(key);
+        }
 
-        return this._getInverse(predicate).get(key) ?? [];
+        return this._getInverse(predicate).get(key) ?? NONE;
     }
 
     /**
      * Run a function and collect the terms it looks up statements of: the subjects it asks for
      * objects of and the objects it asks for subjects of. A result computed from the index depends
      * only on the statements of these terms, so it stays valid until one of them changes.
+     * A recording around this one sees the same reads.
      * @param run The function.
-     * @returns Its result and the keys of the terms, see {@link getTermKey}.
+     * @param ignoredKey The key of a term the caller depends on anyway, such as the subject being
+     * checked, which is left out of the reads.
+     * @returns Its result and the keys of the terms, see {@link getTermKey}. A key read several
+     * times may be listed more than once.
      */
-    recordReads<T>(run: () => T): { readonly result: T; readonly reads: ReadonlySet<string> } {
-        const outer = this._reads;
-        const reads = new Set<string>();
+    recordReads<T>(run: () => T, ignoredKey?: string): { readonly result: T; readonly reads: readonly string[] } {
+        const start = this._reads.length;
 
-        this._reads = reads;
+        this._recordings++;
 
         try {
-            return { result: run(), reads };
-        } finally {
-            // A recording around this one has read the same terms.
-            reads.forEach(read => outer?.add(read));
+            const result = run();
 
-            this._reads = outer;
+            return { result, reads: this._readsSince(start, ignoredKey) };
+        } finally {
+            this._recordings--;
+
+            if (this._recordings === 0) {
+                this._reads.length = 0;
+            }
         }
+    }
+
+    /**
+     * Get the keys read since a position of the recorded reads, without repeats of the same key
+     * in a row and without a key to ignore.
+     * @param start The position.
+     * @param ignoredKey The key to leave out.
+     * @returns The keys, or one shared empty array when there are none.
+     */
+    private _readsSince(start: number, ignoredKey: string | undefined): readonly string[] {
+        let reads: string[] | undefined;
+        let previous: string | undefined;
+
+        for (let index = start; index < this._reads.length; index++) {
+            const key = this._reads[index];
+
+            if (key !== ignoredKey && key !== previous) {
+                (reads ??= []).push(key);
+                previous = key;
+            }
+        }
+
+        return reads ?? NONE;
     }
 
     /**
@@ -230,7 +274,7 @@ export class QuadIndex {
         if (!inverse) {
             inverse = new Map();
 
-            for (const quad of this._quadsByPredicate.get(predicate) ?? []) {
+            for (const quad of this._quadsByPredicate.get(predicate) ?? NONE) {
                 QuadIndex._push(inverse, QuadIndex.getTermKey(quad.object), quad.subject);
             }
 

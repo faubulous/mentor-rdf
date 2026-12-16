@@ -152,10 +152,9 @@ export class IncrementalIriChecker {
             this._forget(subject.value, kept);
         }
 
-        const { result, reads } = this.document.graph.recordReads(() => shape.check(subject, this.document));
-        const others = [...reads].filter(read => read !== subject.value);
+        const { result, reads } = this.document.graph.recordReads(() => shape.check(subject, this.document), subject.value);
 
-        for (const read of others) {
+        for (const read of reads) {
             let dependents = this._dependents.get(read);
 
             if (!dependents) {
@@ -166,7 +165,7 @@ export class IncrementalIriChecker {
             dependents.add(subject.value);
         }
 
-        this._results.set(subject.value, { shape, result, reads: others });
+        this._results.set(subject.value, { shape, result, reads });
 
         return result;
     }

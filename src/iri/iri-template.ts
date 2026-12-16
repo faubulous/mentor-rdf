@@ -65,6 +65,17 @@ export type IriTemplateGap =
 type ResolvedPart = { readonly kind: 'text'; readonly text: string } | { readonly kind: 'counter'; readonly width: number } | { readonly kind: 'uuid' } | { readonly kind: 'ulid' };
 
 /**
+ * The result of {@link IriTemplate.test} for a text the template gives; one object for all tests.
+ */
+const MATCH: { readonly kind: 'match' } = Object.freeze({ kind: 'match' });
+
+/**
+ * The result of {@link IriTemplate.test} for a text the template does not give; one object for all
+ * tests.
+ */
+const MISMATCH: { readonly kind: 'mismatch' } = Object.freeze({ kind: 'mismatch' });
+
+/**
  * The characters of Crockford's base 32, which ULIDs are written in.
  */
 const ULID_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
@@ -100,6 +111,12 @@ export class IriTemplate {
     readonly parts: readonly IriTemplatePart[];
 
     /**
+     * Indicate whether the template makes up a number or an identifier, so that the IRI it gives
+     * cannot be told from the statements alone.
+     */
+    readonly isGenerative: boolean;
+
+    /**
      * Create a template from its parts.
      * @param source The text the template was parsed from.
      * @param kind What the template makes.
@@ -109,14 +126,7 @@ export class IriTemplate {
         this.source = source;
         this.kind = kind;
         this.parts = parts;
-    }
-
-    /**
-     * Indicate whether the template makes up a number or an identifier, so that the IRI it gives
-     * cannot be told from the statements alone.
-     */
-    get isGenerative(): boolean {
-        return this.parts.some(part => part.kind === 'counter' || part.kind === 'uuid' || part.kind === 'ulid');
+        this.isGenerative = parts.some(part => part.kind === 'counter' || part.kind === 'uuid' || part.kind === 'ulid');
     }
 
     /**
@@ -179,13 +189,19 @@ export class IriTemplate {
      * @returns The text, or why it cannot be given.
      */
     evaluate(context: IriTemplateContext): { readonly kind: 'text'; readonly text: string } | IriTemplateGap {
-        const resolved = this._resolve(context);
+        let text = '';
 
-        if (!Array.isArray(resolved)) {
-            return resolved;
+        for (const part of this.parts) {
+            const partText = IriTemplate._textOfPart(part, context);
+
+            if (typeof partText !== 'string') {
+                return partText;
+            }
+
+            text += partText;
         }
 
-        return { kind: 'text', text: resolved.map(part => part.kind === 'text' ? part.text : '').join('') };
+        return { kind: 'text', text };
     }
 
     /**
@@ -224,21 +240,50 @@ export class IriTemplate {
      * Test whether a text is one the template gives for a resource. A template whose slots all give
      * text is compared as text; one with a counter or an identifier is matched by its pattern.
      * @param context What the template is evaluated against.
-     * @param text The text to test, such as the local part of an IRI.
+     * @param text The text to test, such as an IRI.
+     * @param start Where in the text the part to test starts, such as after the namespace of an IRI.
+     * @returns Whether the text from `start` matches, or why the template gives no text. A slot
+     * without a value is reported even when the text already differs before it.
+     */
+    test(context: IriTemplateContext, text: string, start: number = 0): { readonly kind: 'match' } | { readonly kind: 'mismatch' } | IriTemplateGap {
+        if (this.isGenerative) {
+            return this._testPattern(context, text.slice(start));
+        }
+
+        let position = start;
+        let matches = true;
+
+        for (const part of this.parts) {
+            const partText = IriTemplate._textOfPart(part, context);
+
+            if (typeof partText !== 'string') {
+                return partText;
+            }
+
+            if (matches && text.startsWith(partText, position)) {
+                position += partText.length;
+            } else {
+                matches = false;
+            }
+        }
+
+        return matches && position === text.length ? MATCH : MISMATCH;
+    }
+
+    /**
+     * Test a text against the pattern of a template that makes up a number or an identifier.
+     * @param context What the template is evaluated against.
+     * @param text The text to test.
      * @returns Whether the text matches, or why the template gives no text.
      */
-    test(context: IriTemplateContext, text: string): { readonly kind: 'match' } | { readonly kind: 'mismatch' } | IriTemplateGap {
+    private _testPattern(context: IriTemplateContext, text: string): { readonly kind: 'match' } | { readonly kind: 'mismatch' } | IriTemplateGap {
         const resolved = this._resolve(context);
 
         if (!Array.isArray(resolved)) {
             return resolved;
         }
 
-        const matches = resolved.every(part => part.kind === 'text')
-            ? resolved.map(part => part.text).join('') === text
-            : new RegExp(`^${IriTemplate._patternOf(resolved)}$`, 'u').test(text);
-
-        return matches ? { kind: 'match' } : { kind: 'mismatch' };
+        return new RegExp(`^${IriTemplate._patternOf(resolved)}$`, 'u').test(text) ? MATCH : MISMATCH;
     }
 
     /**
@@ -286,83 +331,115 @@ export class IriTemplate {
         const resolved: ResolvedPart[] = [];
 
         for (const part of this.parts) {
-            switch (part.kind) {
-                case 'text':
-                case 'counter':
-                case 'uuid':
-                case 'ulid':
-                    resolved.push(part);
-                    break;
-                case 'prefix': {
-                    const namespace = context.prefixes[part.prefix];
+            if (part.kind === 'counter' || part.kind === 'uuid' || part.kind === 'ulid') {
+                resolved.push(part);
 
-                    if (namespace === undefined) {
-                        return { kind: 'pending', slot: `prefix:${part.prefix}` };
-                    }
-
-                    resolved.push({ kind: 'text', text: namespace });
-                    break;
-                }
-                case 'base':
-                    if (context.base === undefined) {
-                        return { kind: 'pending', slot: 'base' };
-                    }
-
-                    resolved.push({ kind: 'text', text: context.base });
-                    break;
-                case 'path': {
-                    const value = IriTemplate._valueOf(part, context);
-
-                    if (value.kind !== 'text') {
-                        return value;
-                    }
-
-                    resolved.push(value);
-                    break;
-                }
+                continue;
             }
+
+            const text = IriTemplate._textOfPart(part, context);
+
+            if (typeof text !== 'string') {
+                return text;
+            }
+
+            resolved.push({ kind: 'text', text });
         }
 
         return resolved;
     }
 
     /**
-     * Get the text of a path slot: its one value after the language filter, transformed.
+     * Get the text of a part that reads the statements or the document, or is text.
+     * @param part The part; not a counter or an identifier, which give no text here.
+     * @param context What the template is evaluated against.
+     * @returns The text, or why the part has none.
+     */
+    private static _textOfPart(part: IriTemplatePart, context: IriTemplateContext): string | IriTemplateGap {
+        switch (part.kind) {
+            case 'text':
+                return part.text;
+            case 'prefix':
+                return context.prefixes[part.prefix] ?? { kind: 'pending', slot: `prefix:${part.prefix}` };
+            case 'base':
+                return context.base ?? { kind: 'pending', slot: 'base' };
+            case 'path':
+                return IriTemplate._valueOf(part, context);
+            default:
+                return '';
+        }
+    }
+
+    /**
+     * Get the text of a path slot: its one value after the language filter, transformed. Literals
+     * in the slot's language are read if there are any, otherwise the literals without a language
+     * and the IRIs. Blank nodes have no name and are dropped.
      * @param part The slot.
      * @param context What the template is evaluated against.
      * @returns The text, or why the slot has none.
      */
-    private static _valueOf(part: Extract<IriTemplatePart, { kind: 'path' }>, context: IriTemplateContext): { kind: 'text'; text: string } | IriTemplateGap {
-        const values = IriTemplate._filterByLanguage(part.path.evaluate(context.subject, context.graph), part.language ?? context.language);
-        const texts = [...new Set(values.map(value => IriTemplateTransforms.apply(value, part.transforms)))];
+    private static _valueOf(part: Extract<IriTemplatePart, { kind: 'path' }>, context: IriTemplateContext): string | IriTemplateGap {
+        const values = part.path.evaluate(context.subject, context.graph);
+        const texts = IriTemplate._textsOf(values, part.transforms, part.language ?? context.language)
+            ?? IriTemplate._textsOf(values, part.transforms, undefined);
 
-        if (texts.length === 0) {
+        if (texts === undefined) {
             return { kind: 'pending', slot: part.source };
         }
 
-        if (texts.length > 1) {
+        if (typeof texts !== 'string') {
             return { kind: 'ambiguous', slot: part.source, values: texts };
         }
 
-        return { kind: 'text', text: texts[0] };
+        return texts;
     }
 
     /**
-     * Keep the values a slot reads: literals in the language if there are any, otherwise the
-     * literals without a language and the IRIs. Blank nodes have no name and are dropped.
+     * Get the distinct texts of the values a slot keeps in one pass, without an array for the
+     * common case of a single value.
      * @param values The values at the end of the path.
-     * @param language The language.
-     * @returns The values kept.
+     * @param transforms The transforms of the slot.
+     * @param language Keep the literals in this language; `undefined` keeps the literals without a
+     * language and the IRIs.
+     * @returns `undefined` for no value, the text of one value, or the distinct texts of several.
      */
-    private static _filterByLanguage(values: readonly rdfjs.Term[], language: string): rdfjs.Term[] {
-        const wanted = language.toLowerCase();
-        const inLanguage = values.filter(value => value.termType === 'Literal' && value.language.toLowerCase() === wanted);
+    private static _textsOf(values: readonly rdfjs.Term[], transforms: readonly string[], language: string | undefined): string | string[] | undefined {
+        let first: string | undefined;
+        let several: string[] | undefined;
 
-        if (inLanguage.length > 0) {
-            return inLanguage;
+        for (const value of values) {
+            if (!IriTemplate._isKept(value, language)) {
+                continue;
+            }
+
+            const text = IriTemplateTransforms.apply(value, transforms);
+
+            if (first === undefined) {
+                first = text;
+            } else if (several === undefined) {
+                several = text !== first ? [first, text] : undefined;
+            } else if (!several.includes(text)) {
+                several.push(text);
+            }
         }
 
-        return values.filter(value => value.termType === 'NamedNode' || (value.termType === 'Literal' && value.language === ''));
+        return several ?? first;
+    }
+
+    /**
+     * Indicate whether a slot keeps a value.
+     * @param value The value.
+     * @param language The language of the literals kept, case ignored; `undefined` keeps the
+     * literals without a language and the IRIs.
+     * @returns `true` when the value is kept.
+     */
+    private static _isKept(value: rdfjs.Term, language: string | undefined): boolean {
+        if (language === undefined) {
+            return value.termType === 'NamedNode' || (value.termType === 'Literal' && value.language === '');
+        }
+
+        return value.termType === 'Literal' && value.language.length === language.length
+            && (value.language === language || value.language.toLowerCase() === language.toLowerCase());
     }
 
     /**

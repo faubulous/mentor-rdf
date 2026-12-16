@@ -13,10 +13,10 @@ const ASCII_SPELLINGS: Readonly<Record<string, string>> = {
  * The transforms that turn the text of a slot value into another text, by name.
  */
 const TEXT_TRANSFORMS: Readonly<Record<string, (text: string) => string>> = {
-    pascal: text => _words(text).map(word => _capitalized(word)).join(''),
-    camel: text => _words(text).map((word, index) => index === 0 ? word[0].toLowerCase() + word.slice(1) : _capitalized(word)).join(''),
-    snake: text => _words(text).map(word => word.toLowerCase()).join('_'),
-    kebab: text => _words(text).map(word => word.toLowerCase()).join('-'),
+    pascal: text => _joinWords(text, '', _capitalized),
+    camel: text => _joinWords(text, '', _camelCased),
+    snake: text => _joinWords(text, '_', _lowerCased),
+    kebab: text => _joinWords(text, '-', _lowerCased),
     lower: text => text.toLowerCase(),
     upper: text => text.toUpperCase(),
     ascii: text => _ascii(text)
@@ -66,8 +66,8 @@ export const IriTemplateTransforms = {
         const valueTransform = first !== undefined ? VALUE_TRANSFORMS[first] : undefined;
         let text = valueTransform ? valueTransform(term) : _textOf(term);
 
-        for (const name of valueTransform ? transforms.slice(1) : transforms) {
-            text = TEXT_TRANSFORMS[name](text);
+        for (let index = valueTransform ? 1 : 0; index < transforms.length; index++) {
+            text = TEXT_TRANSFORMS[transforms[index]](text);
         }
 
         return text;
@@ -84,21 +84,103 @@ function _textOf(term: rdfjs.Term): string {
 }
 
 /**
- * Split a text into words: runs of letters and digits.
- * @param text The text.
- * @returns The words, none empty.
+ * A letter or a digit at the position its `lastIndex` names, for the characters outside ASCII.
  */
-function _words(text: string): string[] {
-    return text.split(/[^\p{L}\p{N}]+/u).filter(word => word.length > 0);
+const WORD_CHARACTER = /[\p{L}\p{N}]/uy;
+
+/**
+ * Join the words of a text, the runs of letters and digits, each written by a function. The text
+ * is scanned once, without splitting it into an array of words.
+ * @param text The text.
+ * @param separator The text between two words.
+ * @param writeWord Writes the word from `start` to `end` of the text; `index` counts the words.
+ * @returns The words, written and joined.
+ */
+function _joinWords(text: string, separator: string, writeWord: (text: string, start: number, end: number, index: number) => string): string {
+    let result = '';
+    let wordCount = 0;
+    let wordStart = -1;
+    let position = 0;
+
+    while (position < text.length) {
+        const size = _wordCharacterSize(text, position);
+
+        if (size > 0) {
+            if (wordStart < 0) {
+                wordStart = position;
+            }
+
+            position += size;
+        } else {
+            if (wordStart >= 0) {
+                result += (wordCount > 0 ? separator : '') + writeWord(text, wordStart, position, wordCount++);
+                wordStart = -1;
+            }
+
+            position += (text.codePointAt(position) ?? 0) > 0xFFFF ? 2 : 1;
+        }
+    }
+
+    if (wordStart >= 0) {
+        result += (wordCount > 0 ? separator : '') + writeWord(text, wordStart, position, wordCount);
+    }
+
+    return result;
 }
 
 /**
- * Write the first letter of a word in upper case and keep the rest as it is.
- * @param word The word, not empty.
+ * Get the length of the letter or digit at a position of a text.
+ * @param text The text.
+ * @param position The position.
+ * @returns The number of code units of the character, or 0 when it is no letter or digit.
+ */
+function _wordCharacterSize(text: string, position: number): number {
+    const code = text.charCodeAt(position);
+
+    if (code < 0x80) {
+        const lower = code | 0x20;
+
+        return (code >= 0x30 && code <= 0x39) || (lower >= 0x61 && lower <= 0x7A) ? 1 : 0;
+    }
+
+    WORD_CHARACTER.lastIndex = position;
+
+    return WORD_CHARACTER.test(text) ? WORD_CHARACTER.lastIndex - position : 0;
+}
+
+/**
+ * Write a word with its first letter in upper case and the rest as it is.
+ * @param text The text the word is in.
+ * @param start The start of the word.
+ * @param end The end of the word.
  * @returns The word.
  */
-function _capitalized(word: string): string {
-    return word[0].toUpperCase() + word.slice(1);
+function _capitalized(text: string, start: number, end: number): string {
+    return text[start].toUpperCase() + text.slice(start + 1, end);
+}
+
+/**
+ * Write a word as in camelCase: the first word with its first letter in lower case, the others
+ * with their first letter in upper case.
+ * @param text The text the word is in.
+ * @param start The start of the word.
+ * @param end The end of the word.
+ * @param index The number of words before it.
+ * @returns The word.
+ */
+function _camelCased(text: string, start: number, end: number, index: number): string {
+    return index === 0 ? text[start].toLowerCase() + text.slice(start + 1, end) : _capitalized(text, start, end);
+}
+
+/**
+ * Write a word in lower case.
+ * @param text The text the word is in.
+ * @param start The start of the word.
+ * @param end The end of the word.
+ * @returns The word.
+ */
+function _lowerCased(text: string, start: number, end: number): string {
+    return text.slice(start, end).toLowerCase();
 }
 
 /**

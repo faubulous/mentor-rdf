@@ -66,6 +66,21 @@ const INVALID_LOCAL_PART = /[\s<>"{}|\\^`#]/u;
 const VALID_NAMESPACE = /^[a-z][a-z0-9+.-]*:\S*[#/:]$/i;
 
 /**
+ * The result of a check of an IRI that follows its rule; one object for all checks.
+ */
+const CONFORMING: IriCheckResult = Object.freeze({ kind: 'conforming' });
+
+/**
+ * The result of a check of an IRI outside the namespace of its rule; one object for all checks.
+ */
+const EXTERNAL: IriCheckResult = Object.freeze({ kind: 'external' });
+
+/**
+ * The gap of a document without a namespace; one object for all checks.
+ */
+const NO_NAMESPACE: IriShapeGap = Object.freeze({ kind: 'no-namespace' });
+
+/**
  * The rule the IRIs of the focus nodes of one or more node shapes follow: a namespace and a template
  * for the local part, read from a `shx:IriShape`.
  */
@@ -127,27 +142,9 @@ export class IriShape {
      * @returns The namespace, or why there is none.
      */
     resolveNamespace(subject: rdfjs.Term, document: IriDocument): { readonly kind: 'namespace'; readonly namespace: string } | IriShapeGap {
-        if (this.namespace?.kind === 'fixed') {
-            return { kind: 'namespace', namespace: this.namespace.iri };
-        }
+        const namespace = this._namespaceOf(this._contextOf(subject, document));
 
-        if (this.namespace?.kind === 'template') {
-            const result = this.namespace.template.evaluate(this._contextOf(subject, document));
-
-            if (result.kind !== 'text') {
-                return result;
-            }
-
-            if (!VALID_NAMESPACE.test(result.text)) {
-                return { kind: 'invalid', part: 'namespace', text: result.text };
-            }
-
-            return { kind: 'namespace', namespace: result.text };
-        }
-
-        const namespace = document.prefixes[''] ?? document.base;
-
-        return namespace !== undefined ? { kind: 'namespace', namespace } : { kind: 'no-namespace' };
+        return typeof namespace === 'string' ? { kind: 'namespace', namespace } : namespace;
     }
 
     /**
@@ -159,23 +156,7 @@ export class IriShape {
      * @returns The IRI, or why it cannot be made.
      */
     generate(subject: rdfjs.Term, document: IriDocument, getNextNumber: (pattern: RegExp) => number = () => 1): IriGenerationResult {
-        const namespace = this.resolveNamespace(subject, document);
-
-        if (namespace.kind !== 'namespace') {
-            return namespace;
-        }
-
-        const localPart = this.localPart.generate(this._contextOf(subject, document), namespace.namespace, getNextNumber);
-
-        if (localPart.kind !== 'text') {
-            return localPart;
-        }
-
-        if (localPart.text.length === 0 || INVALID_LOCAL_PART.test(localPart.text)) {
-            return { kind: 'invalid', part: 'localPart', text: localPart.text };
-        }
-
-        return { kind: 'iri', iri: namespace.namespace + localPart.text };
+        return this._generate(this._contextOf(subject, document), getNextNumber);
     }
 
     /**
@@ -188,24 +169,25 @@ export class IriShape {
      * cannot be checked.
      */
     check(subject: rdfjs.NamedNode, document: IriDocument): IriCheckResult {
-        const namespace = this.resolveNamespace(subject, document);
+        const context = this._contextOf(subject, document);
+        const namespace = this._namespaceOf(context);
 
-        if (namespace.kind === 'no-namespace') {
-            return namespace;
+        if (typeof namespace !== 'string') {
+            if (namespace.kind === 'no-namespace') {
+                return namespace;
+            }
+
+            return this._isInDocumentNamespace(subject, document) ? namespace : EXTERNAL;
         }
 
-        if (namespace.kind !== 'namespace') {
-            return this._isInDocumentNamespace(subject, document) ? namespace : { kind: 'external' };
+        if (!subject.value.startsWith(namespace)) {
+            return EXTERNAL;
         }
 
-        if (!subject.value.startsWith(namespace.namespace)) {
-            return { kind: 'external' };
-        }
-
-        const result = this.localPart.test(this._contextOf(subject, document), subject.value.slice(namespace.namespace.length));
+        const result = this.localPart.test(context, subject.value, namespace.length);
 
         if (result.kind === 'match') {
-            return { kind: 'conforming' };
+            return CONFORMING;
         }
 
         if (result.kind !== 'mismatch') {
@@ -216,9 +198,59 @@ export class IriShape {
             return { kind: 'nonconforming' };
         }
 
-        const generated = this.generate(subject, document);
+        const generated = this._generate(context, () => 1);
 
         return generated.kind === 'iri' ? { kind: 'nonconforming', expected: generated.iri } : generated;
+    }
+
+    /**
+     * Get the namespace of the IRI of a resource: that of the rule, else the document's empty
+     * prefix, else its base.
+     * @param context What the templates are evaluated against.
+     * @returns The namespace, or why there is none.
+     */
+    private _namespaceOf(context: IriTemplateContext): string | IriShapeGap {
+        if (this.namespace?.kind === 'fixed') {
+            return this.namespace.iri;
+        }
+
+        if (this.namespace?.kind === 'template') {
+            const result = this.namespace.template.evaluate(context);
+
+            if (result.kind !== 'text') {
+                return result;
+            }
+
+            return VALID_NAMESPACE.test(result.text) ? result.text : { kind: 'invalid', part: 'namespace', text: result.text };
+        }
+
+        return context.prefixes[''] ?? context.base ?? NO_NAMESPACE;
+    }
+
+    /**
+     * Make the IRI of a resource, with a new number for a counter and new identifiers.
+     * @param context What the templates are evaluated against.
+     * @param getNextNumber Gives the number a counter takes for the IRIs its pattern matches.
+     * @returns The IRI, or why it cannot be made.
+     */
+    private _generate(context: IriTemplateContext, getNextNumber: (pattern: RegExp) => number): IriGenerationResult {
+        const namespace = this._namespaceOf(context);
+
+        if (typeof namespace !== 'string') {
+            return namespace;
+        }
+
+        const localPart = this.localPart.generate(context, namespace, getNextNumber);
+
+        if (localPart.kind !== 'text') {
+            return localPart;
+        }
+
+        if (localPart.text.length === 0 || INVALID_LOCAL_PART.test(localPart.text)) {
+            return { kind: 'invalid', part: 'localPart', text: localPart.text };
+        }
+
+        return { kind: 'iri', iri: namespace + localPart.text };
     }
 
     /**
@@ -239,8 +271,9 @@ export class IriShape {
      * @returns `true` when the IRI starts with one of them.
      */
     private _isInDocumentNamespace(subject: rdfjs.NamedNode, document: IriDocument): boolean {
-        const own = [document.prefixes[''], document.base].filter((namespace): namespace is string => namespace !== undefined);
+        const emptyPrefix = document.prefixes[''];
 
-        return own.some(namespace => subject.value.startsWith(namespace));
+        return (emptyPrefix !== undefined && subject.value.startsWith(emptyPrefix))
+            || (document.base !== undefined && subject.value.startsWith(document.base));
     }
 }

@@ -166,5 +166,20 @@ describe("IriTemplate", () => {
         it('tells why a template gives no text', () => {
             expect(parse('{rdfs:label}').test(contextOf('Unnamed'), 'x')).toEqual({ kind: 'pending', slot: 'rdfs:label' });
         });
+
+        it('tells why a template gives no text even when the text differs before the slot', () => {
+            expect(parse('A{rdfs:label}').test(contextOf('Unnamed'), 'B')).toEqual({ kind: 'pending', slot: 'rdfs:label' });
+            expect(parse('A{rdfs:label}').test(contextOf('Twice'), 'B')).toMatchObject({ kind: 'ambiguous' });
+        });
+
+        it('tests the text from a start position', () => {
+            const iri = 'https://example.org/plant#PumpStation';
+            const start = iri.indexOf('#') + 1;
+
+            expect(parse('{rdfs:label|pascal}').test(contextOf('Pump'), iri, start)).toEqual({ kind: 'match' });
+            expect(parse('{rdfs:label|pascal}-{counter|2}').test(contextOf('Pump'), `${iri}-07`, start)).toEqual({ kind: 'match' });
+            expect(parse('Pump').test(contextOf('Pump'), iri, start)).toEqual({ kind: 'mismatch' });
+            expect(parse('Station').test(contextOf('Pump'), iri, start)).toEqual({ kind: 'mismatch' });
+        });
     });
 });

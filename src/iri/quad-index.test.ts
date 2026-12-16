@@ -90,4 +90,17 @@ describe('QuadIndex', () => {
         expect([...outer.reads].sort()).toEqual([EX + 'Equipment', EX + 'Pump']);
         expect(INDEX.getObjects(PUMP, LABEL)).toHaveLength(1);
     });
+
+    it('leaves the ignored key out of the reads and stops recording after the outermost recording', () => {
+        const recorded = INDEX.recordReads(() => {
+            INDEX.getObjects(PUMP, LABEL);
+            INDEX.getObjects(PUMP, TYPE);
+        }, EX + 'Pump');
+
+        expect(recorded.reads).toEqual([]);
+
+        INDEX.getObjects(PUMP, LABEL);
+
+        expect(INDEX.recordReads(() => INDEX.getSubjects(TYPE, namedNode(EX + 'Equipment'))).reads).toEqual([EX + 'Equipment']);
+    });
 });
