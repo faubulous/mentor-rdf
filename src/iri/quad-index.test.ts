@@ -65,13 +65,16 @@ describe('QuadIndex', () => {
         expect([...index.getAllSubjects()].map(term => term.value)).toEqual([EX + 'Pump2']);
     });
 
-    it('deletes one of equal quads at a time', () => {
+    it('deletes a statement with all its equal quads, as a graph holds it once', () => {
         const label = quad(PUMP, namedNode(LABEL), literal('pump', 'en'));
-        const index = new QuadIndex([label, label]);
+        const index = new QuadIndex([label, quad(PUMP, namedNode(LABEL), literal('pump', 'en')), quad(PUMP, namedNode(LABEL), literal('Pumpe', 'de'))]);
+
+        expect(index.getSubjects(LABEL, literal('pump', 'en'))).toHaveLength(2);
 
         index.delete(label);
 
-        expect(index.getObjects(PUMP, LABEL)).toHaveLength(1);
+        expect(index.getObjects(PUMP, LABEL).map(term => term.value)).toEqual(['Pumpe']);
+        expect(index.getSubjects(LABEL, literal('pump', 'en'))).toEqual([]);
     });
 
     it('records the terms a function looks up, also for recordings around it', () => {

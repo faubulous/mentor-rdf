@@ -39,16 +39,20 @@ function tripleKey(quad: rdfjs.Quad): string {
 }
 
 /**
- * Get the statements an edit adds and deletes, as the reload of a document finds them.
+ * Get the statements an edit adds and deletes, as the reload of a document finds them: each
+ * statement once, as the graph holds it once.
  * @param before The statements before the edit.
  * @param after The statements after the edit.
  * @returns The change.
  */
 function diff(before: readonly rdfjs.Quad[], after: readonly rdfjs.Quad[]) {
-    const beforeKeys = new Set(before.map(tripleKey));
-    const afterKeys = new Set(after.map(tripleKey));
+    const beforeQuads = new Map(before.map(quad => [tripleKey(quad), quad]));
+    const afterQuads = new Map(after.map(quad => [tripleKey(quad), quad]));
 
-    return { added: after.filter(quad => !beforeKeys.has(tripleKey(quad))), deleted: before.filter(quad => !afterKeys.has(tripleKey(quad))) };
+    return {
+        added: [...afterQuads].filter(([key]) => !beforeQuads.has(key)).map(([, quad]) => quad),
+        deleted: [...beforeQuads].filter(([key]) => !afterQuads.has(key)).map(([, quad]) => quad)
+    };
 }
 
 /**
@@ -186,11 +190,20 @@ describe("IncrementalIriChecker", () => {
         expect(summarize(checker.check())).toEqual(["iri-nonconforming https://example.org/plant#pump https://example.org/plant#Pump"]);
     });
 
+    it("forgets a statement the document wrote twice when an edit deletes it", () => {
+        const document = new EditedDocument(':Pump a owl:Class ; rdfs:label "Pump", "Pump" .');
+
+        expect(document.checker.check()).toEqual([]);
+        expect(document.edit(':Pump a owl:Class ; rdfs:label "Water pump" .')).toEqual(["iri-nonconforming https://example.org/plant#Pump https://example.org/plant#WaterPump"]);
+    });
+
     it("gives the reports of a full check over a series of edits", () => {
         const texts = [
             ':Pump a owl:Class ; rdfs:label "Pump" .\n:valve a owl:Class ; rdfs:label "Valve" .',
             ':Pump a owl:Class ; rdfs:label "Pump" .\n:valve a owl:Class ; rdfs:label "Valve" .\n:Pipe a owl:Class .',
             ':Pump a owl:Class ; rdfs:label "Pump", "Pumpe" .\n:Pipe a owl:Class ; rdfs:label "Pipe" .',
+            ':Pump a owl:Class ; rdfs:label "Pump", "Pump" .\n:Pipe a owl:Class ; rdfs:label "Pipe", "Tube" .',
+            ':Pump a owl:Class ; rdfs:label "Pump" .\n:Pipe a owl:Class ; rdfs:label "Pipe" .',
             ':PumpShape sh:targetClass :Pump ; sh:property :Pump-power .\n:Pump-power a sh:PropertyShape ; sh:path :power .\n:Pump a owl:Class ; rdfs:label "Pump" .',
             ':PumpShape sh:targetClass :Pump, :Valve ; sh:property :Pump-power .\n:Pump-power a sh:PropertyShape ; sh:path :power .',
             ''

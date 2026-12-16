@@ -189,24 +189,22 @@ export class QuadIndex {
     }
 
     /**
-     * Remove a quad from the index: one of the equal quads, if it was added more than once.
-     * @param quad The quad.
-     * @returns `true` when the index held the quad.
+     * Remove a statement from the index, with all equal quads: a graph holds a statement once, so
+     * a statement deleted from it is gone however often its quad was added.
+     * @param quad The quad of the statement.
+     * @returns `true` when the index held the statement.
      */
     delete(quad: rdfjs.Quad): boolean {
         const subjectKey = QuadIndex.getTermKey(quad.subject);
         const predicate = quad.predicate.value;
         const entry = this._subjects.get(subjectKey);
         const quads = this._quadsByPredicate.get(predicate);
-        const quadIndex = quads?.findIndex(candidate => candidate.subject.equals(quad.subject) && candidate.object.equals(quad.object)) ?? -1;
 
-        if (!entry || !quads || quadIndex < 0) {
+        if (!entry || !quads || QuadIndex._removeAll(quads, candidate => candidate.subject.equals(quad.subject) && candidate.object.equals(quad.object)) === 0) {
             return false;
         }
 
-        quads.splice(quadIndex, 1);
-
-        QuadIndex._remove(entry.objects, predicate, quad.object);
+        QuadIndex._removeTerm(entry.objects, predicate, quad.object);
 
         if (entry.objects.size === 0) {
             this._subjects.delete(subjectKey);
@@ -215,7 +213,7 @@ export class QuadIndex {
         const inverse = this._inverse.get(predicate);
 
         if (inverse) {
-            QuadIndex._remove(inverse, QuadIndex.getTermKey(quad.object), quad.subject);
+            QuadIndex._removeTerm(inverse, QuadIndex.getTermKey(quad.object), quad.subject);
         }
 
         return true;
@@ -243,25 +241,41 @@ export class QuadIndex {
     }
 
     /**
-     * Remove one value equal to a term from the list of a key in a map, and the key when its list
+     * Remove the values equal to a term from the list of a key in a map, and the key when its list
      * becomes empty.
      * @param map The map.
      * @param key The key.
      * @param term The term to remove.
      */
-    private static _remove(map: Map<string, rdfjs.Term[]>, key: string, term: rdfjs.Term): void {
+    private static _removeTerm(map: Map<string, rdfjs.Term[]>, key: string, term: rdfjs.Term): void {
         const values = map.get(key);
-        const index = values?.findIndex(value => value.equals(term)) ?? -1;
 
-        if (!values || index < 0) {
-            return;
-        }
-
-        values.splice(index, 1);
-
-        if (values.length === 0) {
+        if (values && QuadIndex._removeAll(values, value => value.equals(term)) > 0 && values.length === 0) {
             map.delete(key);
         }
+    }
+
+    /**
+     * Remove the values of an array that match a condition, in place, so that those who hold the
+     * array see the change.
+     * @param values The array.
+     * @param matches The condition.
+     * @returns The number of values removed.
+     */
+    private static _removeAll<T>(values: T[], matches: (value: T) => boolean): number {
+        let kept = 0;
+
+        for (const value of values) {
+            if (!matches(value)) {
+                values[kept++] = value;
+            }
+        }
+
+        const removed = values.length - kept;
+
+        values.length = kept;
+
+        return removed;
     }
 
     /**
