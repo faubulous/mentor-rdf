@@ -73,4 +73,24 @@ describe("IriShapeSet", () => {
     it('is empty without shapes', () => {
         expect(new IriShapeSet([]).isEmpty).toBe(true);
     });
+
+    describe('predicates', () => {
+        it('lists rdf:type and the predicates of every step of the paths in the templates', () => {
+            const prefixes = { rdfs: 'http://www.w3.org/2000/01/rdf-schema#', skos: 'http://www.w3.org/2004/02/skos/core#', sh: 'http://www.w3.org/ns/shacl#' };
+            const shape = new IriShape({
+                id: 'concept',
+                nodeShapes: ['concept'],
+                targetClasses: [EX + 'Concept'],
+                namespace: { kind: 'template', template: IriTemplate.parse('{skos:inScheme|iri}/', 'namespace', prefixes) },
+                localPart: IriTemplate.parse('{^sh:property/rdfs:label|pascal}-{counter}', 'localPart', prefixes)
+            });
+
+            expect([...new IriShapeSet([shape]).predicates]).toEqual([
+                'http://www.w3.org/1999/02/22-rdf-syntax-ns#type',
+                'http://www.w3.org/ns/shacl#property',
+                'http://www.w3.org/2000/01/rdf-schema#label',
+                'http://www.w3.org/2004/02/skos/core#inScheme'
+            ]);
+        });
+    });
 });

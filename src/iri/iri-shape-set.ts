@@ -1,3 +1,4 @@
+import { RDF } from "../ontologies";
 import { IriShape } from "./iri-shape";
 
 /**
@@ -31,6 +32,13 @@ export class IriShapeSet {
     readonly shapes: readonly IriShape[];
 
     /**
+     * The IRIs of the predicates the shapes read: `rdf:type`, which tells the shape of a resource,
+     * and the predicate of every step of the paths in their templates. An index over the statements
+     * of a document with these predicates is enough to check it.
+     */
+    readonly predicates: ReadonlySet<string>;
+
+    /**
      * The shapes by the classes they target.
      */
     private readonly _shapesByClass = new Map<string, IriShape[]>();
@@ -41,6 +49,7 @@ export class IriShapeSet {
      */
     constructor(shapes: readonly IriShape[]) {
         this.shapes = shapes;
+        this.predicates = IriShapeSet._predicatesOf(shapes);
 
         for (const shape of shapes) {
             for (const targetClass of shape.targetClasses) {
@@ -60,6 +69,27 @@ export class IriShapeSet {
      */
     get isEmpty(): boolean {
         return this.shapes.length === 0;
+    }
+
+    /**
+     * Collect the predicates the templates of shapes read, see {@link predicates}.
+     * @param shapes The shapes.
+     * @returns The IRIs of the predicates, `rdf:type` first.
+     */
+    private static _predicatesOf(shapes: readonly IriShape[]): ReadonlySet<string> {
+        const predicates = new Set<string>([RDF.type]);
+
+        for (const shape of shapes) {
+            const templates = shape.namespace?.kind === 'template' ? [shape.localPart, shape.namespace.template] : [shape.localPart];
+
+            for (const part of templates.flatMap(template => template.parts)) {
+                if (part.kind === 'path') {
+                    part.path.steps.forEach(step => predicates.add(step.predicate));
+                }
+            }
+        }
+
+        return predicates;
     }
 
     /**

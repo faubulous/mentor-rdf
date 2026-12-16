@@ -2,29 +2,44 @@ import * as rdfjs from "@rdfjs/types";
 import { RDF } from "../ontologies";
 
 /**
+ * The statements about one subject in a {@link QuadIndex}.
+ */
+interface SubjectEntry {
+    /**
+     * The subject.
+     */
+    readonly term: rdfjs.Term;
+
+    /**
+     * Its objects by the IRI of the predicate.
+     */
+    readonly objects: Map<string, rdfjs.Term[]>;
+}
+
+/**
  * An index over a set of quads that finds the objects of a subject and the subjects of an object
- * by a predicate in constant time. Quads that are equal are counted once.
+ * by a predicate in constant time. Equal quads are kept as given: the IRI templates compare the
+ * values they read by their text, so a statement read twice gives the same text twice, which counts
+ * once.
+ *
+ * The subjects of an object are indexed per predicate on the first lookup with that predicate,
+ * since templates rarely read paths backwards.
  */
 export class QuadIndex {
     /**
-     * The objects by the key of their subject and the IRI of the predicate.
+     * The statements by the key of their subject, in the order the subjects were first added.
      */
-    private readonly _objects = new Map<string, Map<string, rdfjs.Term[]>>();
+    private readonly _subjects = new Map<string, SubjectEntry>();
 
     /**
-     * The subjects by the key of their object and the IRI of the predicate.
+     * The quads by the IRI of their predicate, from which the subjects of objects are indexed.
      */
-    private readonly _subjects = new Map<string, Map<string, rdfjs.Term[]>>();
+    private readonly _quadsByPredicate = new Map<string, rdfjs.Quad[]>();
 
     /**
-     * The subjects by their key, in the order they were first added.
+     * The subjects by the key of their object, per IRI of a predicate looked up backwards.
      */
-    private readonly _subjectTerms = new Map<string, rdfjs.Term>();
-
-    /**
-     * The keys of the statements added, so that equal quads are counted once.
-     */
-    private readonly _seen = new Set<string>();
+    private readonly _inverse = new Map<string, Map<string, rdfjs.Term[]>>();
 
     /**
      * Create an index over quads.
@@ -43,7 +58,7 @@ export class QuadIndex {
      * @returns The objects, in the order they were added.
      */
     getObjects(subject: rdfjs.Term, predicate: string): readonly rdfjs.Term[] {
-        return this._objects.get(QuadIndex.getTermKey(subject))?.get(predicate) ?? [];
+        return this._subjects.get(QuadIndex.getTermKey(subject))?.objects.get(predicate) ?? [];
     }
 
     /**
@@ -53,7 +68,7 @@ export class QuadIndex {
      * @returns The subjects, in the order they were added.
      */
     getSubjects(predicate: string, object: rdfjs.Term): readonly rdfjs.Term[] {
-        return this._subjects.get(QuadIndex.getTermKey(object))?.get(predicate) ?? [];
+        return this._getInverse(predicate).get(QuadIndex.getTermKey(object)) ?? [];
     }
 
     /**
@@ -62,7 +77,15 @@ export class QuadIndex {
      * @returns The IRIs of its `rdf:type` objects that are named nodes.
      */
     getTypes(subject: rdfjs.Term): string[] {
-        return this.getObjects(subject, RDF.type).filter(type => type.termType === 'NamedNode').map(type => type.value);
+        const result: string[] = [];
+
+        for (const type of this.getObjects(subject, RDF.type)) {
+            if (type.termType === 'NamedNode') {
+                result.push(type.value);
+            }
+        }
+
+        return result;
     }
 
     /**
@@ -71,27 +94,30 @@ export class QuadIndex {
      * @returns `true` when the index holds a statement about it.
      */
     hasSubject(subject: rdfjs.Term): boolean {
-        return this._objects.has(QuadIndex.getTermKey(subject));
+        return this._subjects.has(QuadIndex.getTermKey(subject));
     }
 
     /**
      * Get the subjects of all statements.
      * @returns The subjects, each once, in the order they were first added.
      */
-    getAllSubjects(): IterableIterator<rdfjs.Term> {
-        return this._subjectTerms.values();
+    *getAllSubjects(): IterableIterator<rdfjs.Term> {
+        for (const entry of this._subjects.values()) {
+            yield entry.term;
+        }
     }
 
     /**
      * Get a key that identifies a term by its type and value, and for a literal also by its
-     * language and datatype.
+     * language and datatype. A named node is keyed by its IRI, which no other key equals: blank node
+     * keys start with `_:` and literal keys with a quote, neither of which an absolute IRI does.
      * @param term The term.
      * @returns The key.
      */
     static getTermKey(term: rdfjs.Term): string {
         switch (term.termType) {
             case 'NamedNode':
-                return `<${term.value}>`;
+                return term.value;
             case 'BlankNode':
                 return `_:${term.value}`;
             case 'Literal':
@@ -102,49 +128,58 @@ export class QuadIndex {
     }
 
     /**
-     * Add a quad to the index unless an equal one was added before.
+     * Add a quad to the index.
      * @param quad The quad.
      */
     private _add(quad: rdfjs.Quad): void {
         const subjectKey = QuadIndex.getTermKey(quad.subject);
-        const objectKey = QuadIndex.getTermKey(quad.object);
-        const key = `${subjectKey} <${quad.predicate.value}> ${objectKey}`;
+        const predicate = quad.predicate.value;
 
-        if (this._seen.has(key)) {
-            return;
+        let entry = this._subjects.get(subjectKey);
+
+        if (!entry) {
+            entry = { term: quad.subject, objects: new Map() };
+            this._subjects.set(subjectKey, entry);
         }
 
-        this._seen.add(key);
-
-        if (!this._subjectTerms.has(subjectKey)) {
-            this._subjectTerms.set(subjectKey, quad.subject);
-        }
-
-        QuadIndex._push(this._objects, subjectKey, quad.predicate.value, quad.object);
-        QuadIndex._push(this._subjects, objectKey, quad.predicate.value, quad.subject);
+        QuadIndex._push(entry.objects, predicate, quad.object);
+        QuadIndex._push(this._quadsByPredicate, predicate, quad);
     }
 
     /**
-     * Append a term to the list of a key and a predicate in a two-level map.
-     * @param map The map.
-     * @param key The key of the first level.
-     * @param predicate The key of the second level.
-     * @param term The term to append.
+     * Get the subjects by the key of their object for a predicate, indexing them on the first call.
+     * @param predicate The IRI of the predicate.
+     * @returns The subjects by object key.
      */
-    private static _push(map: Map<string, Map<string, rdfjs.Term[]>>, key: string, predicate: string, term: rdfjs.Term): void {
-        let predicates = map.get(key);
+    private _getInverse(predicate: string): Map<string, rdfjs.Term[]> {
+        let inverse = this._inverse.get(predicate);
 
-        if (!predicates) {
-            predicates = new Map();
-            map.set(key, predicates);
+        if (!inverse) {
+            inverse = new Map();
+
+            for (const quad of this._quadsByPredicate.get(predicate) ?? []) {
+                QuadIndex._push(inverse, QuadIndex.getTermKey(quad.object), quad.subject);
+            }
+
+            this._inverse.set(predicate, inverse);
         }
 
-        const terms = predicates.get(predicate);
+        return inverse;
+    }
 
-        if (terms) {
-            terms.push(term);
+    /**
+     * Append a value to the list of a key in a map.
+     * @param map The map.
+     * @param key The key.
+     * @param value The value to append.
+     */
+    private static _push<T>(map: Map<string, T[]>, key: string, value: T): void {
+        const values = map.get(key);
+
+        if (values) {
+            values.push(value);
         } else {
-            predicates.set(predicate, [term]);
+            map.set(key, [value]);
         }
     }
 }

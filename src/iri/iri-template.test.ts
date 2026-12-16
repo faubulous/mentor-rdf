@@ -147,4 +147,24 @@ describe("IriTemplate", () => {
             expect(result.kind === 'pattern' && result.pattern.test('pump.station')).toBe(false);
         });
     });
+
+    describe("test", () => {
+        it('compares a template whose slots give text as text', () => {
+            const template = parse('{rdfs:label|pascal}');
+
+            expect(template.test(contextOf('Pump'), 'PumpStation')).toEqual({ kind: 'match' });
+            expect(template.test(contextOf('Pump'), 'Pump')).toEqual({ kind: 'mismatch' });
+        });
+
+        it('matches a template with a counter by its pattern', () => {
+            const template = parse('{rdfs:label|pascal}-{counter|2}');
+
+            expect(template.test(contextOf('Pump'), 'PumpStation-07')).toEqual({ kind: 'match' });
+            expect(template.test(contextOf('Pump'), 'PumpStation-7')).toEqual({ kind: 'mismatch' });
+        });
+
+        it('tells why a template gives no text', () => {
+            expect(parse('{rdfs:label}').test(contextOf('Unnamed'), 'x')).toEqual({ kind: 'pending', slot: 'rdfs:label' });
+        });
+    });
 });

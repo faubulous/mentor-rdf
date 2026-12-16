@@ -202,15 +202,14 @@ export class IriShape {
             return { kind: 'external' };
         }
 
-        const context = this._contextOf(subject, document);
-        const pattern = this.localPart.match(context);
+        const result = this.localPart.test(this._contextOf(subject, document), subject.value.slice(namespace.namespace.length));
 
-        if (pattern.kind !== 'pattern') {
-            return pattern;
+        if (result.kind === 'match') {
+            return { kind: 'conforming' };
         }
 
-        if (pattern.pattern.test(subject.value.slice(namespace.namespace.length))) {
-            return { kind: 'conforming' };
+        if (result.kind !== 'mismatch') {
+            return result;
         }
 
         if (this.localPart.isGenerative) {

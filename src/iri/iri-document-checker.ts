@@ -61,7 +61,8 @@ export interface IriDocumentCheckerOptions {
     readonly getSuperClasses?: (classIri: string) => Iterable<string>;
 
     /**
-     * Indicates whether an IRI is described anywhere else, such as in another file of the workspace,
+     * Indicates whether an IRI is described anywhere the graph of the document does not cover, such
+     * as in another file of the workspace, or in statements of the document its graph leaves out,
      * so that an IRI a resource should get but is taken is reported as a collision.
      */
     readonly isDefinedElsewhere?: (iri: string) => boolean;

@@ -221,6 +221,27 @@ export class IriTemplate {
     }
 
     /**
+     * Test whether a text is one the template gives for a resource. A template whose slots all give
+     * text is compared as text; one with a counter or an identifier is matched by its pattern.
+     * @param context What the template is evaluated against.
+     * @param text The text to test, such as the local part of an IRI.
+     * @returns Whether the text matches, or why the template gives no text.
+     */
+    test(context: IriTemplateContext, text: string): { readonly kind: 'match' } | { readonly kind: 'mismatch' } | IriTemplateGap {
+        const resolved = this._resolve(context);
+
+        if (!Array.isArray(resolved)) {
+            return resolved;
+        }
+
+        const matches = resolved.every(part => part.kind === 'text')
+            ? resolved.map(part => part.text).join('') === text
+            : new RegExp(`^${IriTemplate._patternOf(resolved)}$`, 'u').test(text);
+
+        return matches ? { kind: 'match' } : { kind: 'mismatch' };
+    }
+
+    /**
      * Get a pattern that matches every text the template can give for the statements: its text,
      * with any number in place of a counter and any identifier in place of an identifier slot.
      * @param context What the template is evaluated against.
