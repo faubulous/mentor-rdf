@@ -49,6 +49,10 @@ describe("IriShape", () => {
         it('refuses a namespace template that gives no absolute namespace', () => {
             expect(createShape('{rdfs:label}', { namespace: '{rdfs:label}/' }).resolveNamespace(subject, DOCUMENT)).toEqual({ kind: 'invalid', part: 'namespace', text: 'pump station/' });
         });
+
+        it('refuses a namespace template that does not end in # or /', () => {
+            expect(createShape('{rdfs:label}', { namespace: 'urn:x:' }).resolveNamespace(subject, DOCUMENT)).toEqual({ kind: 'invalid', part: 'namespace', text: 'urn:x:' });
+        });
     });
 
     describe("generate", () => {

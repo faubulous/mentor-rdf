@@ -14,9 +14,9 @@ import { IriTemplateContext } from "./iri-template-context";
 const INVALID_LOCAL_PART = /[\s<>"{}|\\^`#]/u;
 
 /**
- * An absolute IRI that ends where a local part can follow.
+ * An absolute IRI that ends in `#` or `/`, where a local part can follow.
  */
-const VALID_NAMESPACE = /^[a-z][a-z0-9+.-]*:\S*[#/:]$/i;
+const VALID_NAMESPACE = /^[a-z][a-z0-9+.-]*:\S*[#/]$/i;
 
 /**
  * The status of an IRI that follows its IRI shape; one object for all validations.
@@ -86,6 +86,16 @@ export class IriShape {
         this.localPart = options.localPart;
         this.language = options.language ?? 'en';
         this.severity = options.severity ?? SH.Warning;
+    }
+
+    /**
+     * Indicate whether a text can be the namespace of the IRIs of an IRI shape: an absolute IRI that
+     * ends in `#` or `/`.
+     * @param text The text.
+     * @returns `true` when it can.
+     */
+    static isValidNamespace(text: string): boolean {
+        return VALID_NAMESPACE.test(text);
     }
 
     /**
@@ -175,7 +185,7 @@ export class IriShape {
                 return result;
             }
 
-            return VALID_NAMESPACE.test(result.text) ? result.text : { kind: 'invalid', part: 'namespace', text: result.text };
+            return IriShape.isValidNamespace(result.text) ? result.text : { kind: 'invalid', part: 'namespace', text: result.text };
         }
 
         return context.prefixes[''] ?? context.base ?? NO_NAMESPACE;

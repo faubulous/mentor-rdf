@@ -84,10 +84,18 @@ describe("IriTemplate", () => {
             expect(parse('{rdfs:label|pascal}').evaluate(getContext('Valve'))).toEqual({ kind: 'text', text: 'Valve' });
         });
 
-        it('is pending without a value and ambiguous with several texts', () => {
+        it('reads only literals in the language a slot names', () => {
+            expect(parse('{rdfs:label@fr}').evaluate(getContext('Valve'))).toEqual({ kind: 'pending', slot: 'rdfs:label@fr' });
+            expect(parse('{rdfs:label}').evaluate(getContext('Valve', 'fr'))).toEqual({ kind: 'text', text: 'valve' });
+        });
+
+        it('is pending without a value and ambiguous with several values', () => {
             expect(parse('{rdfs:label}').evaluate(getContext('Unnamed'))).toEqual({ kind: 'pending', slot: 'rdfs:label' });
             expect(parse('{rdfs:label}').evaluate(getContext('Twice'))).toEqual({ kind: 'ambiguous', slot: 'rdfs:label', values: ['first', 'second'] });
-            expect(parse('{rdfs:label|pascal}').evaluate(getContext('Same'))).toEqual({ kind: 'text', text: 'Same' });
+        });
+
+        it('is ambiguous with several values even when their texts are equal after the transforms', () => {
+            expect(parse('{rdfs:label|pascal}').evaluate(getContext('Same'))).toEqual({ kind: 'ambiguous', slot: 'rdfs:label', values: ['same', 'Same'] });
         });
 
         it('fills namespace slots from the document', () => {

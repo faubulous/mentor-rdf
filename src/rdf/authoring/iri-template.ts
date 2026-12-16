@@ -321,40 +321,46 @@ export class IriTemplate {
     }
 
     /**
-     * Get the text of a path slot: its one value after the language filter, transformed. Literals
-     * in the slot's language are read if there are any, otherwise the literals without a language
-     * and the IRIs. Blank nodes have no name and are dropped.
+     * Get the text of a path slot: its one value after the language filter, transformed. A slot
+     * with a language (`@de`) reads the literals in that language only. A slot without one reads
+     * the literals in the default language if there are any, otherwise the literals without a
+     * language and the IRIs. Blank nodes have no name and are dropped.
      * @param part The slot.
      * @param context What the template is evaluated against.
      * @returns The text, or why the slot has none.
      */
     private static _getPathText(part: Extract<IriTemplatePart, { kind: 'path' }>, context: IriTemplateContext): string | IriTemplateFailureReason {
         const values = part.path.evaluate(context.subject, context.graph);
-        const texts = IriTemplate._getTexts(values, part.transforms, part.language ?? context.language)
-            ?? IriTemplate._getTexts(values, part.transforms, undefined);
+        let text = IriTemplate._getValueText(values, part.transforms, part.language ?? context.language);
 
-        if (texts === undefined) {
+        if (text === undefined && part.language === undefined) {
+            text = IriTemplate._getValueText(values, part.transforms, undefined);
+        }
+
+        if (text === undefined) {
             return { kind: 'pending', slot: part.source };
         }
 
-        if (typeof texts !== 'string') {
-            return { kind: 'ambiguous', slot: part.source, values: texts };
+        if (typeof text !== 'string') {
+            return { kind: 'ambiguous', slot: part.source, values: text };
         }
 
-        return texts;
+        return text;
     }
 
     /**
-     * Get the distinct texts of the values a slot keeps in one pass, without an array for the
-     * common case of a single value.
-     * @param values The values at the end of the path.
+     * Get the text of the one value a slot keeps, in one pass and without an array for the common
+     * case of a single value. Several values make the slot ambiguous, even when their texts are
+     * equal after the transforms.
+     * @param values The values at the end of the path, each once.
      * @param transforms The transforms of the slot.
      * @param language Keep the literals in this language; `undefined` keeps the literals without a
      * language and the IRIs.
-     * @returns `undefined` for no value, the text of one value, or the distinct texts of several.
+     * @returns `undefined` for no value, the transformed text of one value, or the untransformed
+     * texts of several values.
      */
-    private static _getTexts(values: readonly rdfjs.Term[], transforms: readonly string[], language: string | undefined): string | string[] | undefined {
-        let first: string | undefined;
+    private static _getValueText(values: readonly rdfjs.Term[], transforms: readonly string[], language: string | undefined): string | string[] | undefined {
+        let kept: rdfjs.Term | undefined;
         let several: string[] | undefined;
 
         for (const value of values) {
@@ -362,18 +368,19 @@ export class IriTemplate {
                 continue;
             }
 
-            const text = IriTemplateTransforms.apply(value, transforms);
-
-            if (first === undefined) {
-                first = text;
-            } else if (several === undefined) {
-                several = text !== first ? [first, text] : undefined;
-            } else if (!several.includes(text)) {
-                several.push(text);
+            if (kept === undefined) {
+                kept = value;
+            } else {
+                several ??= [IriTemplateTransforms.apply(kept, [])];
+                several.push(IriTemplateTransforms.apply(value, []));
             }
         }
 
-        return several ?? first;
+        if (several !== undefined) {
+            return several;
+        }
+
+        return kept !== undefined ? IriTemplateTransforms.apply(kept, transforms) : undefined;
     }
 
     /**
