@@ -42,12 +42,17 @@ export class QuadIndex {
     private readonly _inverse = new Map<string, Map<string, rdfjs.Term[]>>();
 
     /**
+     * The keys of the terms looked up while reads are recorded, see {@link recordReads}.
+     */
+    private _reads: Set<string> | undefined;
+
+    /**
      * Create an index over quads.
      * @param quads The quads; the graph they are in is ignored.
      */
     constructor(quads: Iterable<rdfjs.Quad>) {
         for (const quad of quads) {
-            this._add(quad);
+            this.add(quad);
         }
     }
 
@@ -58,7 +63,11 @@ export class QuadIndex {
      * @returns The objects, in the order they were added.
      */
     getObjects(subject: rdfjs.Term, predicate: string): readonly rdfjs.Term[] {
-        return this._subjects.get(QuadIndex.getTermKey(subject))?.objects.get(predicate) ?? [];
+        const key = QuadIndex.getTermKey(subject);
+
+        this._reads?.add(key);
+
+        return this._subjects.get(key)?.objects.get(predicate) ?? [];
     }
 
     /**
@@ -68,7 +77,34 @@ export class QuadIndex {
      * @returns The subjects, in the order they were added.
      */
     getSubjects(predicate: string, object: rdfjs.Term): readonly rdfjs.Term[] {
-        return this._getInverse(predicate).get(QuadIndex.getTermKey(object)) ?? [];
+        const key = QuadIndex.getTermKey(object);
+
+        this._reads?.add(key);
+
+        return this._getInverse(predicate).get(key) ?? [];
+    }
+
+    /**
+     * Run a function and collect the terms it looks up statements of: the subjects it asks for
+     * objects of and the objects it asks for subjects of. A result computed from the index depends
+     * only on the statements of these terms, so it stays valid until one of them changes.
+     * @param run The function.
+     * @returns Its result and the keys of the terms, see {@link getTermKey}.
+     */
+    recordReads<T>(run: () => T): { readonly result: T; readonly reads: ReadonlySet<string> } {
+        const outer = this._reads;
+        const reads = new Set<string>();
+
+        this._reads = reads;
+
+        try {
+            return { result: run(), reads };
+        } finally {
+            // A recording around this one has read the same terms.
+            reads.forEach(read => outer?.add(read));
+
+            this._reads = outer;
+        }
     }
 
     /**
@@ -131,7 +167,7 @@ export class QuadIndex {
      * Add a quad to the index.
      * @param quad The quad.
      */
-    private _add(quad: rdfjs.Quad): void {
+    add(quad: rdfjs.Quad): void {
         const subjectKey = QuadIndex.getTermKey(quad.subject);
         const predicate = quad.predicate.value;
 
@@ -144,6 +180,45 @@ export class QuadIndex {
 
         QuadIndex._push(entry.objects, predicate, quad.object);
         QuadIndex._push(this._quadsByPredicate, predicate, quad);
+
+        const inverse = this._inverse.get(predicate);
+
+        if (inverse) {
+            QuadIndex._push(inverse, QuadIndex.getTermKey(quad.object), quad.subject);
+        }
+    }
+
+    /**
+     * Remove a quad from the index: one of the equal quads, if it was added more than once.
+     * @param quad The quad.
+     * @returns `true` when the index held the quad.
+     */
+    delete(quad: rdfjs.Quad): boolean {
+        const subjectKey = QuadIndex.getTermKey(quad.subject);
+        const predicate = quad.predicate.value;
+        const entry = this._subjects.get(subjectKey);
+        const quads = this._quadsByPredicate.get(predicate);
+        const quadIndex = quads?.findIndex(candidate => candidate.subject.equals(quad.subject) && candidate.object.equals(quad.object)) ?? -1;
+
+        if (!entry || !quads || quadIndex < 0) {
+            return false;
+        }
+
+        quads.splice(quadIndex, 1);
+
+        QuadIndex._remove(entry.objects, predicate, quad.object);
+
+        if (entry.objects.size === 0) {
+            this._subjects.delete(subjectKey);
+        }
+
+        const inverse = this._inverse.get(predicate);
+
+        if (inverse) {
+            QuadIndex._remove(inverse, QuadIndex.getTermKey(quad.object), quad.subject);
+        }
+
+        return true;
     }
 
     /**
@@ -165,6 +240,28 @@ export class QuadIndex {
         }
 
         return inverse;
+    }
+
+    /**
+     * Remove one value equal to a term from the list of a key in a map, and the key when its list
+     * becomes empty.
+     * @param map The map.
+     * @param key The key.
+     * @param term The term to remove.
+     */
+    private static _remove(map: Map<string, rdfjs.Term[]>, key: string, term: rdfjs.Term): void {
+        const values = map.get(key);
+        const index = values?.findIndex(value => value.equals(term)) ?? -1;
+
+        if (!values || index < 0) {
+            return;
+        }
+
+        values.splice(index, 1);
+
+        if (values.length === 0) {
+            map.delete(key);
+        }
     }
 
     /**

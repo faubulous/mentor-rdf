@@ -1,6 +1,6 @@
 import * as rdfjs from "@rdfjs/types";
 import { RdfDataFactory } from "../rdf/rdf-data-factory";
-import { IriDocument, IriSeverity, IriShape } from "./iri-shape";
+import { IriCheckResult, IriDocument, IriSeverity, IriShape } from "./iri-shape";
 import { IriShapeSet } from "./iri-shape-set";
 
 /**
@@ -96,9 +96,11 @@ export class IriDocumentChecker {
     /**
      * Check the IRIs of the typed, named resources of a document.
      * @param document The document.
+     * @param evaluate Checks the IRI of a resource against the shape that names it; by default
+     * {@link IriShape.check}. An {@link IncrementalIriChecker} passes the results it kept.
      * @returns The reports, in the order of the subjects; a missing namespace is reported once.
      */
-    check(document: IriDocument): IriReport[] {
+    check(document: IriDocument, evaluate: (subject: rdfjs.NamedNode, shape: IriShape) => IriCheckResult = (subject, shape) => shape.check(subject, document)): IriReport[] {
         if (this._shapes.isEmpty) {
             return [];
         }
@@ -125,7 +127,7 @@ export class IriDocumentChecker {
                 continue;
             }
 
-            const report = this._checkSubject(subject, matched.shape, document);
+            const report = this._toReport(subject, matched.shape, evaluate(subject, matched.shape), document);
 
             if (report?.code === 'iri-no-namespace') {
                 if (!namespaceReported) {
@@ -141,15 +143,14 @@ export class IriDocumentChecker {
     }
 
     /**
-     * Check the IRI of one resource.
+     * Report the result of checking the IRI of one resource.
      * @param subject The resource.
      * @param shape The shape it is named by.
+     * @param result The result of checking its IRI against the shape.
      * @param document The document it is described in.
      * @returns A report, or `undefined` when the IRI follows the shape or is not checked.
      */
-    private _checkSubject(subject: rdfjs.NamedNode, shape: IriShape, document: IriDocument): IriReport | undefined {
-        const result = shape.check(subject, document);
-
+    private _toReport(subject: rdfjs.NamedNode, shape: IriShape, result: IriCheckResult, document: IriDocument): IriReport | undefined {
         switch (result.kind) {
             case 'conforming':
             case 'external':

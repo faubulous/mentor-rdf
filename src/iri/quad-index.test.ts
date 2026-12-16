@@ -48,4 +48,43 @@ describe('QuadIndex', () => {
         expect(QuadIndex.getTermKey(literal('a', 'en'))).not.toBe(QuadIndex.getTermKey(literal('a')));
         expect(QuadIndex.getTermKey(namedNode(EX))).not.toBe(QuadIndex.getTermKey(literal(EX)));
     });
+
+    it('adds and deletes quads, also in the subjects already indexed backwards', () => {
+        const label = quad(PUMP, namedNode(LABEL), literal('pump', 'en'));
+        const index = new QuadIndex([label]);
+
+        expect(index.getSubjects(LABEL, literal('pump', 'en'))).toEqual([PUMP]);
+
+        index.add(quad(namedNode(EX + 'Pump2'), namedNode(LABEL), literal('pump', 'en')));
+
+        expect(index.getSubjects(LABEL, literal('pump', 'en')).map(term => term.value)).toEqual([EX + 'Pump', EX + 'Pump2']);
+        expect(index.delete(label)).toBe(true);
+        expect(index.delete(label)).toBe(false);
+        expect(index.getSubjects(LABEL, literal('pump', 'en')).map(term => term.value)).toEqual([EX + 'Pump2']);
+        expect(index.hasSubject(PUMP)).toBe(false);
+        expect([...index.getAllSubjects()].map(term => term.value)).toEqual([EX + 'Pump2']);
+    });
+
+    it('deletes one of equal quads at a time', () => {
+        const label = quad(PUMP, namedNode(LABEL), literal('pump', 'en'));
+        const index = new QuadIndex([label, label]);
+
+        index.delete(label);
+
+        expect(index.getObjects(PUMP, LABEL)).toHaveLength(1);
+    });
+
+    it('records the terms a function looks up, also for recordings around it', () => {
+        const outer = INDEX.recordReads(() => {
+            const inner = INDEX.recordReads(() => INDEX.getObjects(PUMP, LABEL));
+
+            INDEX.getSubjects(TYPE, namedNode(EX + 'Equipment'));
+
+            return inner.reads;
+        });
+
+        expect([...outer.result]).toEqual([EX + 'Pump']);
+        expect([...outer.reads].sort()).toEqual([EX + 'Equipment', EX + 'Pump']);
+        expect(INDEX.getObjects(PUMP, LABEL)).toHaveLength(1);
+    });
 });

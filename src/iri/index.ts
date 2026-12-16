@@ -1,3 +1,4 @@
+export * from "./incremental-iri-checker";
 export * from "./iri-document-checker";
 export * from "./iri-shape";
 export * from "./iri-shape-reader";
