@@ -102,4 +102,47 @@ PREFIX shx11: <${UNSUPPORTED_NAMESPACE}>
 
         expect(problems).toEqual([expect.objectContaining({ code: 'iri-unsupported', focusNode: UNSUPPORTED_NAMESPACE })]);
     });
+
+    it('accepts imports of the vocabulary of its version and reports those of others', () => {
+        const supported = _SHX.slice(0, -1);
+        const { problems } = readShapes(`${SHAPE_PREFIXES}
+<> a owl:Ontology ;
+    owl:imports <${supported}>, <${supported}.0>, <${UNSUPPORTED_NAMESPACE.slice(0, -1)}.2> .
+`);
+
+        expect(problems).toEqual([expect.objectContaining({ code: 'iri-unsupported', focusNode: UNSUPPORTED_NAMESPACE })]);
+    });
+
+    it('reports IRI shapes that target the same class on each of their node shapes', () => {
+        const { shapes, problems } = readShapes(`${SHAPE_PREFIXES}
+:Shared a shx:IriShape ; shx:localPart "{rdfs:label|pascal}" .
+:A a sh:NodeShape ; sh:targetClass owl:Class ; shx:iri :Shared .
+:B a sh:NodeShape ; sh:targetClass owl:Class ; shx:iri :Shared .
+:C a sh:NodeShape ; sh:targetClass owl:Class, skos:Concept ; shx:iri [ shx:localPart "{rdfs:label|camel}" ] .
+:D a sh:NodeShape ; sh:targetClass skos:ConceptScheme ; shx:iri [ shx:localPart "{rdfs:label|kebab}" ] .
+`);
+
+        expect(shapes.shapes).toHaveLength(3);
+        expect(problems.map(problem => [problem.code, problem.focusNode.replace(SHAPES_NAMESPACE, '')])).toEqual([
+            ['iri-shape-conflict', 'A'],
+            ['iri-shape-conflict', 'B'],
+            ['iri-shape-conflict', 'C']
+        ]);
+        expect(problems[0].message).toContain(`<${OWL.Class}>`);
+    });
+
+    it('reports namespaces and severities an IRI shape cannot have', () => {
+        const { shapes, problems } = readShapes(`${SHAPE_PREFIXES}
+:BlankNamespace a sh:NodeShape ; sh:targetClass owl:Class ; shx:iri [ shx:localPart "x" ; shx:namespace [] ] .
+:NoNamespace a sh:NodeShape ; sh:targetClass owl:Class ; shx:iri [ shx:localPart "x" ; shx:namespace <https://example.org/x> ] .
+:UnknownSeverity a sh:NodeShape ; sh:targetClass owl:Class ; shx:iri [ shx:localPart "x" ; shx:severity sh:Fatal ] .
+`);
+
+        expect(problems.map(problem => [problem.code, problem.focusNode.replace(SHAPES_NAMESPACE, '')])).toEqual([
+            ['iri-shape-invalid', 'BlankNamespace'],
+            ['iri-shape-invalid', 'NoNamespace'],
+            ['iri-shape-invalid', 'UnknownSeverity']
+        ]);
+        expect(shapes.shapes.map(shape => [shape.nodeShapes[0].replace(SHAPES_NAMESPACE, ''), shape.severity])).toEqual([['UnknownSeverity', SH.Warning]]);
+    });
 });

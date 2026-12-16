@@ -17,6 +17,17 @@ import { IriTemplateSyntaxError } from "./iri-template-syntax-error";
 const SHX_NAMESPACE_BASE = Uri.getNamespaceIri(SHX._1_0);
 
 /**
+ * The version of the extensions this reader supports, major and minor: `1.0`.
+ */
+const SHX_VERSION = _SHX.slice(SHX_NAMESPACE_BASE.length, -1);
+
+/**
+ * The version in the part of an IRI of the extensions after {@link SHX_NAMESPACE_BASE}: the major
+ * and minor version of a term (`1.0#iri`), the vocabulary (`1.0`) or its version IRI (`1.0.0`).
+ */
+const SHX_VERSIONED_IRI = /^(\d+\.\d+)(?:\.\d+)?(?:#.*)?$/;
+
+/**
  * The severities of SHACL, which `shx:severity` takes.
  */
 const SEVERITIES: readonly string[] = [SH.Violation, SH.Warning, SH.Info];
@@ -47,11 +58,45 @@ export class IriShapeReader {
             }
         }
 
+        problems.push(...IriShapeReader._findConflicts(shapes));
+
         return { shapes: new IriShapeSet(shapes), problems };
     }
 
     /**
-     * Find terms of versions of the extensions other than this one.
+     * Find classes that several IRI shapes target: their instances match none of them. Each node
+     * shape that links to one of those IRI shapes is reported.
+     * @param shapes The IRI shapes of the shape graph.
+     * @returns A problem per node shape and class.
+     */
+    private static _findConflicts(shapes: readonly IriShape[]): IriShapeProblem[] {
+        const shapesByClass = new Map<string, IriShape[]>();
+
+        for (const shape of shapes) {
+            for (const targetClass of shape.targetClasses) {
+                shapesByClass.set(targetClass, [...shapesByClass.get(targetClass) ?? [], shape]);
+            }
+        }
+
+        const problems: IriShapeProblem[] = [];
+
+        for (const [targetClass, targeting] of shapesByClass) {
+            if (targeting.length < 2) {
+                continue;
+            }
+
+            const nodeShapes = targeting.flatMap(shape => shape.nodeShapes);
+            const message = `Several IRI shapes target <${targetClass}>: ${nodeShapes.map(nodeShape => `<${nodeShape}>`).join(', ')}. Its instances are not validated.`;
+
+            problems.push(...nodeShapes.map(focusNode => ({ code: 'iri-shape-conflict' as const, focusNode, message })));
+        }
+
+        return problems;
+    }
+
+    /**
+     * Find terms of versions of the extensions other than this one, and imports of such versions.
+     * The vocabulary of this version, and its version IRI, are supported.
      * @param statements The statements of the shape graph.
      * @returns A problem per unsupported namespace.
      */
@@ -60,8 +105,10 @@ export class IriShapeReader {
 
         for (const quad of statements) {
             for (const term of [quad.predicate, quad.object]) {
-                if (term.termType === 'NamedNode' && term.value.startsWith(SHX_NAMESPACE_BASE) && !term.value.startsWith(_SHX)) {
-                    namespaces.add(term.value.slice(0, term.value.indexOf('#') + 1) || term.value);
+                const version = term.termType === 'NamedNode' ? IriShapeReader._getVersion(term.value) : undefined;
+
+                if (version !== undefined && version !== SHX_VERSION) {
+                    namespaces.add(`${SHX_NAMESPACE_BASE}${version}#`);
                 }
             }
         }
@@ -71,6 +118,19 @@ export class IriShapeReader {
             focusNode: namespace,
             message: `<${namespace}> is a version of the Mentor SHACL extensions this version of Mentor does not support; its IRI shapes are ignored.`
         }));
+    }
+
+    /**
+     * Get the version of the extensions an IRI belongs to.
+     * @param iri The IRI.
+     * @returns The major and minor version, or `undefined` when the IRI is not one of the extensions.
+     */
+    private static _getVersion(iri: string): string | undefined {
+        if (!iri.startsWith(SHX_NAMESPACE_BASE)) {
+            return undefined;
+        }
+
+        return SHX_VERSIONED_IRI.exec(iri.slice(SHX_NAMESPACE_BASE.length))?.[1];
     }
 
     /**
@@ -134,8 +194,10 @@ export class IriShapeReader {
             return undefined;
         }
 
-        if (namespaces.length > 1) {
-            problems.push({ code: 'iri-shape-invalid', focusNode, message: 'An IRI shape has at most one shx:namespace.' });
+        const invalidNamespace = IriShapeReader._findInvalidNamespace(namespaces);
+
+        if (invalidNamespace) {
+            problems.push({ code: 'iri-shape-invalid', focusNode, message: invalidNamespace });
 
             return undefined;
         }
@@ -156,7 +218,7 @@ export class IriShapeReader {
                 namespace: IriShapeReader._getNamespace(namespaces[0], prefixes),
                 localPart: IriTemplate.parse(localParts[0].value, 'localPart', prefixes),
                 language: graph.getObjects(iriShape, SHX.language)[0]?.value,
-                severity: IriShapeReader._getSeverity(graph, iriShape)
+                severity: IriShapeReader._getSeverity(graph, iriShape, focusNode, problems)
             });
         } catch (error) {
             if (error instanceof IriTemplateSyntaxError) {
@@ -188,16 +250,53 @@ export class IriShapeReader {
     }
 
     /**
-     * Get the severity of an IRI shape.
+     * Find what is wrong with the `shx:namespace` of an IRI shape: more than one, a blank node, or
+     * an IRI that is no namespace.
+     * @param namespaces The values of `shx:namespace`.
+     * @returns A message for the author of the shapes, or `undefined` when the values are valid.
+     */
+    private static _findInvalidNamespace(namespaces: readonly rdfjs.Term[]): string | undefined {
+        if (namespaces.length > 1) {
+            return 'An IRI shape has at most one shx:namespace.';
+        }
+
+        const namespace = namespaces[0];
+
+        if (namespace === undefined || namespace.termType === 'Literal') {
+            return undefined;
+        }
+
+        if (namespace.termType !== 'NamedNode') {
+            return 'The shx:namespace of an IRI shape is an IRI or a template string.';
+        }
+
+        return IriShape.isValidNamespace(namespace.value) ? undefined : `<${namespace.value}> cannot be a namespace: it must be an absolute IRI ending in '#' or '/'.`;
+    }
+
+    /**
+     * Get the severity of an IRI shape. A value that is not a severity of SHACL is reported, and the
+     * default applies.
      * @param graph The statements of the shape graph.
      * @param iriShape The IRI shape.
-     * @returns The IRI of its `shx:severity` when that is a severity of SHACL, otherwise
-     * `undefined`, so that the default applies.
+     * @param focusNode The node shape problems are reported on.
+     * @param problems The problems found, to add to.
+     * @returns The IRI of its `shx:severity`, or `undefined` when it has none or an invalid one, so
+     * that the default applies.
      */
-    private static _getSeverity(graph: QuadIndex, iriShape: rdfjs.Term): string | undefined {
-        const severity = graph.getObjects(iriShape, SHX.severity)[0]?.value;
+    private static _getSeverity(graph: QuadIndex, iriShape: rdfjs.Term, focusNode: string, problems: IriShapeProblem[]): string | undefined {
+        const severities = graph.getObjects(iriShape, SHX.severity);
 
-        return severity !== undefined && SEVERITIES.includes(severity) ? severity : undefined;
+        if (severities.length === 0) {
+            return undefined;
+        }
+
+        if (severities.length === 1 && severities[0].termType === 'NamedNode' && SEVERITIES.includes(severities[0].value)) {
+            return severities[0].value;
+        }
+
+        problems.push({ code: 'iri-shape-invalid', focusNode, message: 'An IRI shape has at most one shx:severity: sh:Violation, sh:Warning or sh:Info. sh:Warning applies.' });
+
+        return undefined;
     }
 
     /**
