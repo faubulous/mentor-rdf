@@ -1,4 +1,7 @@
 import * as rdfjs from "@rdfjs/types";
+import { rdf } from "../ontologies";
+import { IndexedGraph } from "./indexed-graph";
+import { QuadIndex } from "./quad-index";
 import type { Store } from "./store";
 
 /**
@@ -46,7 +49,7 @@ export interface DatasetViewOptions {
  * containment checks delegate to the store's indexes, so the view always reflects the current
  * contents of the store.
  */
-export class DatasetView implements rdfjs.DatasetCore<rdfjs.Quad> {
+export class DatasetView implements rdfjs.DatasetCore<rdfjs.Quad>, IndexedGraph {
     private readonly _store: Store;
 
     private readonly _s: rdfjs.Term | null;
@@ -259,6 +262,82 @@ export class DatasetView implements rdfjs.DatasetCore<rdfjs.Quad> {
         }
 
         return current.equals(incoming) ? current : undefined;
+    }
+
+    /**
+     * Get the objects of the statements in the view with a subject and a predicate.
+     * @param subject The subject.
+     * @param predicate The IRI of the predicate.
+     * @returns The objects, once per statement.
+     */
+    getObjects(subject: rdfjs.Term, predicate: string): rdfjs.Term[] {
+        const objects: rdfjs.Term[] = [];
+
+        for (const quad of this.match(subject, this._store.dataFactory.namedNode(predicate))) {
+            objects.push(quad.object);
+        }
+
+        return objects;
+    }
+
+    /**
+     * Get the subjects of the statements in the view with a predicate and an object.
+     * @param predicate The IRI of the predicate.
+     * @param object The object.
+     * @returns The subjects, once per statement.
+     */
+    getSubjects(predicate: string, object: rdfjs.Term): rdfjs.Term[] {
+        const subjects: rdfjs.Term[] = [];
+
+        for (const quad of this.match(null, this._store.dataFactory.namedNode(predicate), object)) {
+            subjects.push(quad.subject);
+        }
+
+        return subjects;
+    }
+
+    /**
+     * Get the IRIs of the types a subject is stated to have in the view.
+     * @param subject The subject.
+     * @returns The IRIs of its `rdf:type` objects that are named nodes.
+     */
+    getTypes(subject: rdfjs.Term): string[] {
+        const types: string[] = [];
+
+        for (const quad of this.match(subject, rdf.type)) {
+            if (quad.object.termType === 'NamedNode') {
+                types.push(quad.object.value);
+            }
+        }
+
+        return types;
+    }
+
+    /**
+     * Indicate whether a term is the subject of a statement in the view.
+     * @param subject The term.
+     * @returns `true` when the view holds a statement about it.
+     */
+    hasSubject(subject: rdfjs.Term): boolean {
+        return !this.match(subject)[Symbol.iterator]().next().done;
+    }
+
+    /**
+     * Get the subjects of the statements in the view.
+     * @returns The subjects, each once, in the order they are found.
+     */
+    *getAllSubjects(): IterableIterator<rdfjs.Term> {
+        const seen = new Set<string>();
+
+        for (const quad of this) {
+            const key = QuadIndex.getTermKey(quad.subject);
+
+            if (!seen.has(key)) {
+                seen.add(key);
+
+                yield quad.subject;
+            }
+        }
     }
 
     [Symbol.iterator](): Iterator<rdfjs.Quad> {

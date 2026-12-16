@@ -63,3 +63,12 @@ export const toRdflibTerm = (term: rdfjs.Term, rdflib: Rdflib) => {
         }
     }
 };
+
+/**
+ * Escape a text so that a regular expression matches it literally.
+ * @param text The text.
+ * @returns The text with the characters that have a meaning in regular expressions escaped.
+ */
+export function escapeRegExp(text: string): string {
+    return text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+}
