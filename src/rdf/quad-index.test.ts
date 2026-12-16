@@ -1,14 +1,11 @@
 import * as rdfjs from "@rdfjs/types";
+import { RDF, RDFS } from "../ontologies";
 import { RdfDataFactory } from "./rdf-data-factory";
 import { QuadIndex } from "./quad-index";
 
 const { namedNode, literal, blankNode } = RdfDataFactory;
 
 const EX = 'https://example.org/';
-
-const TYPE = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type';
-
-const LABEL = 'http://www.w3.org/2000/01/rdf-schema#label';
 
 const PUMP = namedNode(EX + 'Pump');
 
@@ -18,20 +15,20 @@ const PUMP = namedNode(EX + 'Pump');
 const quad = (subject: rdfjs.Quad_Subject, predicate: rdfjs.Quad_Predicate, object: rdfjs.Quad_Object) => RdfDataFactory.quad(subject, predicate, object);
 
 const INDEX = new QuadIndex([
-    quad(PUMP, namedNode(TYPE), namedNode(EX + 'Equipment')),
-    quad(PUMP, namedNode(TYPE), blankNode('b1')),
-    quad(PUMP, namedNode(LABEL), literal('pump', 'en')),
-    quad(namedNode(EX + 'Valve'), namedNode(TYPE), namedNode(EX + 'Equipment'))
+    quad(PUMP, namedNode(RDF.type), namedNode(EX + 'Equipment')),
+    quad(PUMP, namedNode(RDF.type), blankNode('b1')),
+    quad(PUMP, namedNode(RDFS.label), literal('pump', 'en')),
+    quad(namedNode(EX + 'Valve'), namedNode(RDF.type), namedNode(EX + 'Equipment'))
 ]);
 
 describe('QuadIndex', () => {
     it('finds the objects of a subject by a predicate', () => {
-        expect(INDEX.getObjects(PUMP, LABEL).map(term => term.value)).toEqual(['pump']);
+        expect(INDEX.getObjects(PUMP, RDFS.label).map(term => term.value)).toEqual(['pump']);
         expect(INDEX.getObjects(PUMP, EX + 'unknown')).toEqual([]);
     });
 
     it('finds the subjects of an object by a predicate', () => {
-        expect(INDEX.getSubjects(TYPE, namedNode(EX + 'Equipment')).map(term => term.value)).toEqual([EX + 'Pump', EX + 'Valve']);
+        expect(INDEX.getSubjects(RDF.type, namedNode(EX + 'Equipment')).map(term => term.value)).toEqual([EX + 'Pump', EX + 'Valve']);
     });
 
     it('gives the named types of a subject', () => {
@@ -50,57 +47,57 @@ describe('QuadIndex', () => {
     });
 
     it('adds and deletes quads, also in the subjects already indexed backwards', () => {
-        const label = quad(PUMP, namedNode(LABEL), literal('pump', 'en'));
+        const label = quad(PUMP, namedNode(RDFS.label), literal('pump', 'en'));
         const index = new QuadIndex([label]);
 
-        expect(index.getSubjects(LABEL, literal('pump', 'en'))).toEqual([PUMP]);
+        expect(index.getSubjects(RDFS.label, literal('pump', 'en'))).toEqual([PUMP]);
 
-        index.add(quad(namedNode(EX + 'Pump2'), namedNode(LABEL), literal('pump', 'en')));
+        index.add(quad(namedNode(EX + 'Pump2'), namedNode(RDFS.label), literal('pump', 'en')));
 
-        expect(index.getSubjects(LABEL, literal('pump', 'en')).map(term => term.value)).toEqual([EX + 'Pump', EX + 'Pump2']);
+        expect(index.getSubjects(RDFS.label, literal('pump', 'en')).map(term => term.value)).toEqual([EX + 'Pump', EX + 'Pump2']);
         expect(index.delete(label)).toBe(true);
         expect(index.delete(label)).toBe(false);
-        expect(index.getSubjects(LABEL, literal('pump', 'en')).map(term => term.value)).toEqual([EX + 'Pump2']);
+        expect(index.getSubjects(RDFS.label, literal('pump', 'en')).map(term => term.value)).toEqual([EX + 'Pump2']);
         expect(index.hasSubject(PUMP)).toBe(false);
         expect([...index.getAllSubjects()].map(term => term.value)).toEqual([EX + 'Pump2']);
     });
 
     it('deletes a statement with all its equal quads, as a graph holds it once', () => {
-        const label = quad(PUMP, namedNode(LABEL), literal('pump', 'en'));
-        const index = new QuadIndex([label, quad(PUMP, namedNode(LABEL), literal('pump', 'en')), quad(PUMP, namedNode(LABEL), literal('Pumpe', 'de'))]);
+        const label = quad(PUMP, namedNode(RDFS.label), literal('pump', 'en'));
+        const index = new QuadIndex([label, quad(PUMP, namedNode(RDFS.label), literal('pump', 'en')), quad(PUMP, namedNode(RDFS.label), literal('Pumpe', 'de'))]);
 
-        expect(index.getSubjects(LABEL, literal('pump', 'en'))).toHaveLength(2);
+        expect(index.getSubjects(RDFS.label, literal('pump', 'en'))).toHaveLength(2);
 
         index.delete(label);
 
-        expect(index.getObjects(PUMP, LABEL).map(term => term.value)).toEqual(['Pumpe']);
-        expect(index.getSubjects(LABEL, literal('pump', 'en'))).toEqual([]);
+        expect(index.getObjects(PUMP, RDFS.label).map(term => term.value)).toEqual(['Pumpe']);
+        expect(index.getSubjects(RDFS.label, literal('pump', 'en'))).toEqual([]);
     });
 
     it('records the terms a function looks up, also for recordings around it', () => {
         const outer = INDEX.recordReads(() => {
-            const inner = INDEX.recordReads(() => INDEX.getObjects(PUMP, LABEL));
+            const inner = INDEX.recordReads(() => INDEX.getObjects(PUMP, RDFS.label));
 
-            INDEX.getSubjects(TYPE, namedNode(EX + 'Equipment'));
+            INDEX.getSubjects(RDF.type, namedNode(EX + 'Equipment'));
 
             return inner.reads;
         });
 
         expect([...outer.result]).toEqual([EX + 'Pump']);
         expect([...outer.reads].sort()).toEqual([EX + 'Equipment', EX + 'Pump']);
-        expect(INDEX.getObjects(PUMP, LABEL)).toHaveLength(1);
+        expect(INDEX.getObjects(PUMP, RDFS.label)).toHaveLength(1);
     });
 
     it('leaves the ignored key out of the reads and stops recording after the outermost recording', () => {
         const recorded = INDEX.recordReads(() => {
-            INDEX.getObjects(PUMP, LABEL);
-            INDEX.getObjects(PUMP, TYPE);
+            INDEX.getObjects(PUMP, RDFS.label);
+            INDEX.getObjects(PUMP, RDF.type);
         }, EX + 'Pump');
 
         expect(recorded.reads).toEqual([]);
 
-        INDEX.getObjects(PUMP, LABEL);
+        INDEX.getObjects(PUMP, RDFS.label);
 
-        expect(INDEX.recordReads(() => INDEX.getSubjects(TYPE, namedNode(EX + 'Equipment'))).reads).toEqual([EX + 'Equipment']);
+        expect(INDEX.recordReads(() => INDEX.getSubjects(RDF.type, namedNode(EX + 'Equipment'))).reads).toEqual([EX + 'Equipment']);
     });
 });

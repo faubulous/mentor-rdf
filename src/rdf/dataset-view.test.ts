@@ -1,3 +1,4 @@
+import { RDF } from "../ontologies";
 /// <reference types="vitest/globals" />
 import { RdfDataFactory } from "./rdf-data-factory";
 import { createStoreFromFile } from "./tests/helpers";
@@ -353,7 +354,6 @@ describe("DatasetView spanning all graphs", () => {
 describe("DatasetView as an indexed graph", () => {
     const { namedNode, literal, quad } = RdfDataFactory;
     const ex = (name: string) => namedNode(`http://example.org/${name}`);
-    const type = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
     const g1 = "http://example.org/graph1";
     const g2 = "http://example.org/graph2";
 
@@ -364,8 +364,8 @@ describe("DatasetView as an indexed graph", () => {
     function createStore(): Store {
         const store = new Store();
 
-        store.add(quad(ex("a"), namedNode(type), ex("Pump"), namedNode(g1)));
-        store.add(quad(ex("a"), namedNode(type), literal("not a class"), namedNode(g1)));
+        store.add(quad(ex("a"), namedNode(RDF.type), ex("Pump"), namedNode(g1)));
+        store.add(quad(ex("a"), namedNode(RDF.type), literal("not a class"), namedNode(g1)));
         store.add(quad(ex("a"), ex("label"), literal("pump"), namedNode(g1)));
         store.add(quad(ex("b"), ex("part"), ex("a"), namedNode(g1)));
         store.add(quad(ex("c"), ex("part"), ex("a"), namedNode(g2)));

@@ -1,59 +1,51 @@
 import * as rdfjs from "@rdfjs/types";
+import { GraphChange } from "../graph-change";
 import { QuadIndex } from "../quad-index";
-import { IriConformance, IriDocument, IriShape } from "./iri-shape";
+import { IriShape } from "./iri-shape";
+import { IriShapeContext } from "./iri-shape-context";
 import { IriShapeSet } from "./iri-shape-set";
-import { IriValidationOptions, IriValidationResult, IriValidator } from "./iri-validator";
+import { IriStatus } from "./iri-status";
+import { IriValidationOptions } from "./iri-validation-options";
+import { IriValidationResult } from "./iri-validation-result";
+import { IriValidator } from "./iri-validator";
 
 /**
- * The statements added to and deleted from a document by an edit.
+ * The validation of the IRI of one focus node: the shape it was validated against, its status, and
+ * the terms whose statements the status was read from.
  */
-export interface IriDocumentChange {
+interface FocusNodeValidation {
     /**
-     * The statements the edit added.
-     */
-    readonly added: Iterable<rdfjs.Quad>;
-
-    /**
-     * The statements the edit deleted.
-     */
-    readonly deleted: Iterable<rdfjs.Quad>;
-}
-
-/**
- * How the IRI of a resource conforms to its shape, kept until a statement it was read from changes.
- */
-interface KeptConformance {
-    /**
-     * The shape the resource was validated against.
+     * The shape the focus node was validated against.
      */
     readonly shape: IriShape;
 
     /**
-     * The conformance.
+     * The status of its IRI.
      */
-    readonly conformance: IriConformance;
+    readonly status: IriStatus;
 
     /**
-     * The keys of the other terms whose statements the conformance was read from.
+     * The keys of the other terms whose statements the status was read from, see
+     * {@link QuadIndex.getTermKey}.
      */
-    readonly reads: readonly string[];
+    readonly dependencyKeys: readonly string[];
 }
 
 /**
- * Validates the IRIs of one document as it is edited. It keeps an index of the document and the
- * conformance of each resource, and after an edit evaluates the templates again only for the
- * resources whose conformance read a statement the edit changed. The shapes are matched to every
+ * Validates the IRIs of one document as it is edited. It holds an index of the document and the
+ * validation of each focus node, and after an edit evaluates the templates again only for the
+ * focus nodes whose status read a statement the edit changed. The shapes are matched to every
  * resource on each validation, so that a change of the class hierarchy, wherever it is stated, is
  * never missed.
  */
 export class IncrementalIriValidator {
     /**
-     * The document, with the index that edits are applied to.
+     * The context of the document, with the index that edits are applied to.
      */
-    readonly document: IriDocument & { readonly graph: QuadIndex };
+    readonly context: IriShapeContext & { readonly graph: QuadIndex };
 
     /**
-     * Matches the shapes and turns the conformance of resources into results.
+     * Matches the shapes and turns the status of focus nodes into results.
      */
     private readonly _validator: IriValidator;
 
@@ -64,19 +56,19 @@ export class IncrementalIriValidator {
     private readonly _predicates: ReadonlySet<string>;
 
     /**
-     * The kept conformance by the IRI of its resource.
+     * The validations of the last call of {@link validate}, by the IRI of their focus node.
      */
-    private _kept = new Map<string, KeptConformance>();
+    private _validationsByFocusNode = new Map<string, FocusNodeValidation>();
 
     /**
-     * The resources whose conformance read the statements of a term, by the key of the term.
+     * The IRIs of the focus nodes whose status read the statements of a term, by the key of the term.
      */
-    private readonly _dependents = new Map<string, Set<string>>();
+    private readonly _dependentFocusNodes = new Map<string, Set<string>>();
 
     /**
      * The keys of the terms whose statements changed since the last validation.
      */
-    private readonly _changed = new Set<string>();
+    private readonly _changedKeys = new Set<string>();
 
     /**
      * Create a validator for a document.
@@ -89,22 +81,22 @@ export class IncrementalIriValidator {
     constructor(shapes: IriShapeSet, options: IriValidationOptions, quads: Iterable<rdfjs.Quad>, prefixes: Readonly<Record<string, string>>, base?: string) {
         this._validator = new IriValidator(shapes, options);
         this._predicates = shapes.predicates;
-        this.document = { graph: new QuadIndex(this._getReadStatements(quads)), prefixes, base };
+        this.context = { graph: new QuadIndex(this._getReadStatements(quads)), prefixes, base };
     }
 
     /**
-     * Apply an edit of the document. The conformance it may change is evaluated again on the next
+     * Apply an edit of the document. The statuses it may change are evaluated again on the next
      * {@link validate}.
      * @param change The statements the edit added and deleted.
      */
-    update(change: IriDocumentChange): void {
+    update(change: GraphChange): void {
         for (const quad of this._getReadStatements(change.deleted)) {
-            this.document.graph.delete(quad);
+            this.context.graph.delete(quad);
             this._markChanged(quad);
         }
 
         for (const quad of this._getReadStatements(change.added)) {
-            this.document.graph.add(quad);
+            this.context.graph.add(quad);
             this._markChanged(quad);
         }
     }
@@ -114,92 +106,92 @@ export class IncrementalIriValidator {
      * @returns The results, as {@link IriValidator.validate} gives them.
      */
     validate(): IriValidationResult[] {
-        const previous = this._kept;
-        const stale = this._getStaleResources();
+        const previousValidations = this._validationsByFocusNode;
+        const staleFocusNodes = this._getStaleFocusNodes();
 
-        this._kept = new Map();
+        this._validationsByFocusNode = new Map();
 
-        const results = this._validator.validate(this.document, (subject, shape) => this._getConformance(subject, shape, previous.get(subject.value), stale.has(subject.value)));
+        const results = this._validator.validate(this.context, (subject, shape) => this._getStatus(subject, shape, previousValidations.get(subject.value), staleFocusNodes.has(subject.value)));
 
-        // The resources that are no longer named by a shape.
-        for (const [iri, kept] of previous) {
-            if (!this._kept.has(iri)) {
-                this._forget(iri, kept);
+        // The focus nodes that are no longer named by a shape.
+        for (const [iri, validation] of previousValidations) {
+            if (!this._validationsByFocusNode.has(iri)) {
+                this._removeDependencies(iri, validation);
             }
         }
 
-        this._changed.clear();
+        this._changedKeys.clear();
 
         return results;
     }
 
     /**
-     * Get the conformance of a resource: the kept one if it was validated against the same shape
-     * and nothing it read has changed, otherwise a new one.
-     * @param subject The resource.
+     * Get the status of the IRI of a focus node: that of its previous validation if it was
+     * validated against the same shape and nothing it read has changed, otherwise a new one.
+     * @param subject The focus node.
      * @param shape The shape that names it.
-     * @param kept The conformance kept from the last validation, if any.
-     * @param isStale Whether a statement the kept conformance was read from has changed.
-     * @returns The conformance.
+     * @param previous The previous validation of the focus node, if any.
+     * @param isStale Whether a statement the previous validation read has changed.
+     * @returns The status.
      */
-    private _getConformance(subject: rdfjs.NamedNode, shape: IriShape, kept: KeptConformance | undefined, isStale: boolean): IriConformance {
-        if (kept?.shape === shape && !isStale) {
-            this._kept.set(subject.value, kept);
+    private _getStatus(subject: rdfjs.NamedNode, shape: IriShape, previous: FocusNodeValidation | undefined, isStale: boolean): IriStatus {
+        if (previous?.shape === shape && !isStale) {
+            this._validationsByFocusNode.set(subject.value, previous);
 
-            return kept.conformance;
+            return previous.status;
         }
 
-        if (kept) {
-            this._forget(subject.value, kept);
+        if (previous) {
+            this._removeDependencies(subject.value, previous);
         }
 
-        const { result: conformance, reads } = this.document.graph.recordReads(() => shape.validate(subject, this.document), subject.value);
+        const { result: status, reads: dependencyKeys } = this.context.graph.recordReads(() => shape.validate(subject, this.context), subject.value);
 
-        for (const read of reads) {
-            let dependents = this._dependents.get(read);
+        for (const key of dependencyKeys) {
+            let dependents = this._dependentFocusNodes.get(key);
 
             if (!dependents) {
                 dependents = new Set();
-                this._dependents.set(read, dependents);
+                this._dependentFocusNodes.set(key, dependents);
             }
 
             dependents.add(subject.value);
         }
 
-        this._kept.set(subject.value, { shape, conformance, reads });
+        this._validationsByFocusNode.set(subject.value, { shape, status, dependencyKeys });
 
-        return conformance;
+        return status;
     }
 
     /**
-     * Get the resources whose kept conformance may have changed: those whose statements changed
-     * and those whose conformance read the statements of a changed term.
-     * @returns The IRIs of the resources.
+     * Get the focus nodes whose previous status may have changed: those whose statements changed
+     * and those whose status read the statements of a changed term.
+     * @returns The IRIs of the focus nodes.
      */
-    private _getStaleResources(): Set<string> {
+    private _getStaleFocusNodes(): Set<string> {
         const stale = new Set<string>();
 
-        for (const key of this._changed) {
+        for (const key of this._changedKeys) {
             stale.add(key);
-            this._dependents.get(key)?.forEach(dependent => stale.add(dependent));
+            this._dependentFocusNodes.get(key)?.forEach(dependent => stale.add(dependent));
         }
 
         return stale;
     }
 
     /**
-     * Drop a conformance that is no longer kept from the dependencies.
-     * @param iri The IRI of its resource.
-     * @param kept The conformance.
+     * Remove a validation that is no longer current from the dependencies.
+     * @param iri The IRI of its focus node.
+     * @param validation The validation.
      */
-    private _forget(iri: string, kept: KeptConformance): void {
-        for (const read of kept.reads) {
-            const dependents = this._dependents.get(read);
+    private _removeDependencies(iri: string, validation: FocusNodeValidation): void {
+        for (const key of validation.dependencyKeys) {
+            const dependents = this._dependentFocusNodes.get(key);
 
             dependents?.delete(iri);
 
             if (dependents?.size === 0) {
-                this._dependents.delete(read);
+                this._dependentFocusNodes.delete(key);
             }
         }
     }
@@ -210,12 +202,12 @@ export class IncrementalIriValidator {
      * @param quad The added or deleted quad.
      */
     private _markChanged(quad: rdfjs.Quad): void {
-        this._changed.add(QuadIndex.getTermKey(quad.subject));
-        this._changed.add(QuadIndex.getTermKey(quad.object));
+        this._changedKeys.add(QuadIndex.getTermKey(quad.subject));
+        this._changedKeys.add(QuadIndex.getTermKey(quad.object));
     }
 
     /**
-     * Keep the statements of the predicates the shapes read.
+     * Get the statements of the predicates the shapes read.
      * @param quads The statements.
      * @returns Those of the predicates the shapes read.
      */

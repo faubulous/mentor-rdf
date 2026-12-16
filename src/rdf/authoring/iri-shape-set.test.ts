@@ -1,6 +1,7 @@
+import { RDF, RDFS, SH, SKOS } from "../../ontologies";
 import { IriShape } from "./iri-shape";
 import { IriShapeSet } from "./iri-shape-set";
-import { IriTemplate } from "./iri-template";
+import { createShape } from "./tests/helpers";
 
 const EX = 'https://example.org/';
 
@@ -23,14 +24,14 @@ const SUPER_CLASSES: Readonly<Record<string, string[]>> = {
  * @param targets The local names of the target classes.
  * @returns The shape.
  */
-function createShape(name: string, ...targets: string[]): IriShape {
-    return new IriShape({ id: name, nodeShapes: [name], targetClasses: targets.map(target => EX + target), localPart: IriTemplate.parse(name, 'localPart', {}) });
+function createTargetingShape(name: string, ...targets: string[]): IriShape {
+    return createShape(name, { id: name, targetClasses: targets.map(target => EX + target) });
 }
 
-const EQUIPMENT = createShape('equipment', 'Equipment');
-const THING = createShape('thing', 'Thing');
-const DEVICE = createShape('device', 'Device');
-const PUMP = createShape('pump', 'Pump');
+const EQUIPMENT = createTargetingShape('equipment', 'Equipment');
+const THING = createTargetingShape('thing', 'Thing');
+const DEVICE = createTargetingShape('device', 'Device');
+const PUMP = createTargetingShape('pump', 'Pump');
 
 /**
  * Match the types of a resource in a set of shapes over the test hierarchy.
@@ -63,7 +64,7 @@ describe("IriShapeSet", () => {
 
     it('reports shapes that apply equally', () => {
         expect(match([EQUIPMENT, DEVICE], 'Pump', 'Sensor')).toEqual(['equipment', 'device']);
-        expect(match([EQUIPMENT, createShape('other', 'Equipment')], 'Pump')).toEqual(['equipment', 'other']);
+        expect(match([EQUIPMENT, createTargetingShape('other', 'Equipment')], 'Pump')).toEqual(['equipment', 'other']);
     });
 
     it('stops at cycles in the hierarchy', () => {
@@ -76,21 +77,9 @@ describe("IriShapeSet", () => {
 
     describe('predicates', () => {
         it('lists rdf:type and the predicates of every step of the paths in the templates', () => {
-            const prefixes = { rdfs: 'http://www.w3.org/2000/01/rdf-schema#', skos: 'http://www.w3.org/2004/02/skos/core#', sh: 'http://www.w3.org/ns/shacl#' };
-            const shape = new IriShape({
-                id: 'concept',
-                nodeShapes: ['concept'],
-                targetClasses: [EX + 'Concept'],
-                namespace: { kind: 'template', template: IriTemplate.parse('{skos:inScheme|iri}/', 'namespace', prefixes) },
-                localPart: IriTemplate.parse('{^sh:property/rdfs:label|pascal}-{counter}', 'localPart', prefixes)
-            });
+            const shape = createShape('{^sh:property/rdfs:label|pascal}-{counter}', { id: 'concept', targetClasses: [EX + 'Concept'], namespace: '{skos:inScheme|iri}/' });
 
-            expect([...new IriShapeSet([shape]).predicates]).toEqual([
-                'http://www.w3.org/1999/02/22-rdf-syntax-ns#type',
-                'http://www.w3.org/ns/shacl#property',
-                'http://www.w3.org/2000/01/rdf-schema#label',
-                'http://www.w3.org/2004/02/skos/core#inScheme'
-            ]);
+            expect([...new IriShapeSet([shape]).predicates]).toEqual([RDF.type, SH.property, RDFS.label, SKOS.inScheme]);
         });
     });
 });

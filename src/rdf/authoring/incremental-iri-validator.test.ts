@@ -1,9 +1,12 @@
 import * as rdfjs from "@rdfjs/types";
-import { IncrementalIriValidator } from "./incremental-iri-validator";
-import { IriValidator, IriValidationResult } from "./iri-validator";
-import { IriShape } from "./iri-shape";
+import { OWL } from "../../ontologies";
+import { GraphChange } from "../graph-change";
 import { QuadIndex } from "../quad-index";
-import { parseTurtle, readShapes, SHAPE_PREFIXES } from "./tests/helpers";
+import { IncrementalIriValidator } from "./incremental-iri-validator";
+import { IriShape } from "./iri-shape";
+import { IriValidationResult } from "./iri-validation-result";
+import { IriValidator } from "./iri-validator";
+import { describeResult, DOCUMENT_PREFIXES, parseTurtle, PLANT_NAMESPACE, readShapes, SHAPE_PREFIXES } from "./tests/helpers";
 
 const SHAPES = readShapes(`${SHAPE_PREFIXES}
 :ClassShape a sh:NodeShape ;
@@ -18,14 +21,6 @@ const SHAPES = readShapes(`${SHAPE_PREFIXES}
     sh:targetClass sh:PropertyShape ;
     shx:iri [ a shx:IriShape ; shx:localPart "{^sh:property/sh:targetClass}-{sh:path|camel}" ] .
 `).shapes;
-
-const PREFIXES = `
-PREFIX owl: <http://www.w3.org/2002/07/owl#>
-PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
-PREFIX skos: <http://www.w3.org/2004/02/skos/core#>
-PREFIX sh: <http://www.w3.org/ns/shacl#>
-PREFIX : <https://example.org/plant#>
-`;
 
 const NO_SUPER_CLASSES = { getSuperClasses: () => [] };
 
@@ -45,7 +40,7 @@ function tripleKey(quad: rdfjs.Quad): string {
  * @param after The statements after the edit.
  * @returns The change.
  */
-function diff(before: readonly rdfjs.Quad[], after: readonly rdfjs.Quad[]) {
+function diff(before: readonly rdfjs.Quad[], after: readonly rdfjs.Quad[]): GraphChange {
     const beforeQuads = new Map(before.map(quad => [tripleKey(quad), quad]));
     const afterQuads = new Map(after.map(quad => [tripleKey(quad), quad]));
 
@@ -58,10 +53,10 @@ function diff(before: readonly rdfjs.Quad[], after: readonly rdfjs.Quad[]) {
 /**
  * Describe validation results in short, in a stable order.
  * @param results The results.
- * @returns The code, the focus node and the expected IRI of each.
+ * @returns The descriptions of the results, sorted.
  */
 function summarize(results: readonly IriValidationResult[]): string[] {
-    return results.map(result => `${result.code} ${result.focusNode?.value ?? ""} ${result.expected ?? ""}`.trim()).sort();
+    return results.map(describeResult).sort();
 }
 
 /**
@@ -83,7 +78,7 @@ class EditedDocument {
      * @param body The statements of the first text, after the prefixes.
      */
     constructor(body: string) {
-        const parsed = parseTurtle(PREFIXES + body);
+        const parsed = parseTurtle(DOCUMENT_PREFIXES + body);
 
         this._quads = parsed.quads;
         this.validator = new IncrementalIriValidator(SHAPES, NO_SUPER_CLASSES, parsed.quads, parsed.prefixes);
@@ -95,7 +90,7 @@ class EditedDocument {
      * @returns The results of the incremental validation, in short.
      */
     edit(body: string): string[] {
-        const parsed = parseTurtle(PREFIXES + body);
+        const parsed = parseTurtle(DOCUMENT_PREFIXES + body);
         const incremental = summarize(this.update(body));
 
         expect(incremental).toEqual(summarize(new IriValidator(SHAPES, NO_SUPER_CLASSES).validate(parsed)));
@@ -109,7 +104,7 @@ class EditedDocument {
      * @returns The results of the incremental validation.
      */
     update(body: string): IriValidationResult[] {
-        const parsed = parseTurtle(PREFIXES + body);
+        const parsed = parseTurtle(DOCUMENT_PREFIXES + body);
 
         this.validator.update(diff(this._quads, parsed.quads));
         this._quads = parsed.quads;
@@ -126,7 +121,7 @@ describe("IncrementalIriValidator", () => {
     it("validates a document in full at first", () => {
         const document = new EditedDocument(':pump a owl:Class ; rdfs:label "Pump" .');
 
-        expect(summarize(document.validator.validate())).toEqual(["iri-nonconforming https://example.org/plant#pump https://example.org/plant#Pump"]);
+        expect(summarize(document.validator.validate())).toEqual(["iri-nonconforming :pump :Pump sh:Warning"]);
     });
 
     it("validates a resource again when its values change", () => {
@@ -134,7 +129,7 @@ describe("IncrementalIriValidator", () => {
 
         document.validator.validate();
 
-        expect(document.edit(':Pump a owl:Class ; rdfs:label "Main Pump" .')).toEqual(["iri-nonconforming https://example.org/plant#Pump https://example.org/plant#MainPump"]);
+        expect(document.edit(':Pump a owl:Class ; rdfs:label "Main Pump" .')).toEqual(["iri-nonconforming :Pump :MainPump sh:Warning"]);
         expect(document.edit(':Pump a owl:Class ; rdfs:label "Pump" .')).toEqual([]);
     });
 
@@ -147,7 +142,7 @@ describe("IncrementalIriValidator", () => {
 
         document.update(':Pump a owl:Class ; rdfs:label "Pumps" .\n:Valve a owl:Class ; rdfs:label "Valve" .');
 
-        expect(validate.mock.calls.map(call => call[0].value)).toEqual(["https://example.org/plant#Pump"]);
+        expect(validate.mock.calls.map(call => call[0].value)).toEqual([`${PLANT_NAMESPACE}Pump`]);
     });
 
     it("validates a resource again when a resource its path passes through changes", () => {
@@ -156,7 +151,7 @@ describe("IncrementalIriValidator", () => {
         const document = new EditedDocument(before);
 
         expect(document.edit(before)).toEqual([]);
-        expect(document.edit(before.replace("sh:targetClass :Pump", "sh:targetClass :Valve"))).toEqual(["iri-nonconforming https://example.org/plant#Pump-power https://example.org/plant#Valve-power"]);
+        expect(document.edit(before.replace("sh:targetClass :Pump", "sh:targetClass :Valve"))).toEqual(["iri-nonconforming :Pump-power :Valve-power sh:Warning"]);
     });
 
     it("validates a resource again when the statement that points to it changes", () => {
@@ -165,7 +160,7 @@ describe("IncrementalIriValidator", () => {
 
         document.validator.validate();
 
-        expect(document.edit(before.replace(":PumpShape sh:targetClass :Pump ; sh:property :Pump-power .", ""))).toEqual(["iri-pending https://example.org/plant#Pump-power"]);
+        expect(document.edit(before.replace(":PumpShape sh:targetClass :Pump ; sh:property :Pump-power .", ""))).toEqual(["iri-pending :Pump-power - sh:Warning"]);
     });
 
     it("matches the shapes again when the types of a resource change", () => {
@@ -175,26 +170,26 @@ describe("IncrementalIriValidator", () => {
 
         expect(document.edit(':pump a skos:Concept ; rdfs:label "Pump" ; skos:prefLabel "pump" .')).toEqual([]);
         expect(document.edit(':pump rdfs:label "Pump" ; skos:prefLabel "pump" .')).toEqual([]);
-        expect(document.edit(':pump a owl:Class ; rdfs:label "Pump" .')).toEqual(["iri-nonconforming https://example.org/plant#pump https://example.org/plant#Pump"]);
+        expect(document.edit(':pump a owl:Class ; rdfs:label "Pump" .')).toEqual(["iri-nonconforming :pump :Pump sh:Warning"]);
     });
 
     it("matches the shapes again when the class hierarchy changes elsewhere", () => {
         let superClasses: string[] = [];
-        const parsed = parseTurtle(PREFIXES + ':pump a :Equipment ; rdfs:label "Pump" .');
+        const parsed = parseTurtle(DOCUMENT_PREFIXES + ':pump a :Equipment ; rdfs:label "Pump" .');
         const validator = new IncrementalIriValidator(SHAPES, { getSuperClasses: () => superClasses }, parsed.quads, parsed.prefixes);
 
         expect(validator.validate()).toEqual([]);
 
-        superClasses = ["http://www.w3.org/2002/07/owl#Class"];
+        superClasses = [OWL.Class];
 
-        expect(summarize(validator.validate())).toEqual(["iri-nonconforming https://example.org/plant#pump https://example.org/plant#Pump"]);
+        expect(summarize(validator.validate())).toEqual(["iri-nonconforming :pump :Pump sh:Warning"]);
     });
 
     it("forgets a statement the document wrote twice when an edit deletes it", () => {
         const document = new EditedDocument(':Pump a owl:Class ; rdfs:label "Pump", "Pump" .');
 
         expect(document.validator.validate()).toEqual([]);
-        expect(document.edit(':Pump a owl:Class ; rdfs:label "Water pump" .')).toEqual(["iri-nonconforming https://example.org/plant#Pump https://example.org/plant#WaterPump"]);
+        expect(document.edit(':Pump a owl:Class ; rdfs:label "Water pump" .')).toEqual(["iri-nonconforming :Pump :WaterPump sh:Warning"]);
     });
 
     it("gives the results of a full validation over a series of edits", () => {

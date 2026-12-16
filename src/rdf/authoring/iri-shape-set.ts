@@ -1,10 +1,6 @@
 import { RDF } from "../../ontologies";
 import { IriShape } from "./iri-shape";
-
-/**
- * The IRI shape a resource is named by, or the shapes that apply equally.
- */
-export type IriShapeMatch = { readonly kind: 'shape'; readonly shape: IriShape } | { readonly kind: 'conflict'; readonly shapes: readonly IriShape[] };
+import { IriShapeMatch } from "./iri-shape-match";
 
 /**
  * The IRI shapes that apply nearest to a class: how many `rdfs:subClassOf` steps away their target

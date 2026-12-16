@@ -2,7 +2,10 @@ import * as rdfjs from "@rdfjs/types";
 import { OWL, RDFS, SH, SHX, _SHX } from "../../ontologies";
 import { QuadIndex } from "../quad-index";
 import { Uri } from "../uri";
-import { IriShape, IriShapeNamespace } from "./iri-shape";
+import { IriShape } from "./iri-shape";
+import { IriShapeNamespace } from "./iri-shape-namespace";
+import { IriShapeProblem } from "./iri-shape-problem";
+import { IriShapeReport } from "./iri-shape-report";
 import { IriShapeSet } from "./iri-shape-set";
 import { IriTemplate } from "./iri-template";
 import { IriTemplateSyntaxError } from "./iri-template-syntax-error";
@@ -17,49 +20,6 @@ const SHX_NAMESPACE_BASE = Uri.getNamespaceIri(SHX._1_0);
  * The severities of SHACL, which `shx:severity` takes.
  */
 const SEVERITIES: readonly string[] = [SH.Violation, SH.Warning, SH.Info];
-
-/**
- * The status code of a problem in the IRI shapes of a shape graph: a template that cannot be
- * parsed, an IRI shape that is not complete, or terms of a version of the extensions this one does
- * not support.
- */
-export type IriShapeStatusCode = 'iri-template-invalid' | 'iri-shape-invalid' | 'iri-unsupported';
-
-/**
- * A problem in the IRI shapes of a shape graph.
- */
-export interface IriShapeProblem {
-    /**
-     * What is wrong.
-     */
-    readonly code: IriShapeStatusCode;
-
-    /**
-     * The IRI or blank node label of the resource the problem is about: a node shape, an IRI shape
-     * or, for an unsupported version, its namespace.
-     */
-    readonly focusNode: string;
-
-    /**
-     * What is wrong, in a sentence for the author of the shapes.
-     */
-    readonly message: string;
-}
-
-/**
- * The report of reading the IRI shapes of a shape graph: the shapes, and the problems found.
- */
-export interface IriShapeReport {
-    /**
-     * The shapes that could be read.
-     */
-    readonly shapes: IriShapeSet;
-
-    /**
-     * The problems found.
-     */
-    readonly problems: readonly IriShapeProblem[];
-}
 
 /**
  * Reads the IRI shapes (`shx:iri`, `shx:IriShape`) of SHACL shape graphs.
@@ -245,6 +205,7 @@ export class IriShapeReader {
      * @param term The value of `shx:namespace`, if any.
      * @param prefixes The namespaces of the prefixes of the shape graph.
      * @returns The namespace, or `undefined` when there is none.
+     * @throws {IriTemplateSyntaxError} When the namespace is a template that cannot be parsed.
      */
     private static _getNamespace(term: rdfjs.Term | undefined, prefixes: Readonly<Record<string, string>>): IriShapeNamespace | undefined {
         if (!term) {

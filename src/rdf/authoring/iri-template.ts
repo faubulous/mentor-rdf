@@ -1,63 +1,12 @@
 import * as rdfjs from "@rdfjs/types";
-import { IndexedGraph } from "../indexed-graph";
-import { PropertyPath } from "../property-path";
+import { PropertyPathEvaluator } from "../property-path-evaluator";
 import { escapeRegExp } from "../utils";
+import { IriTemplateContext } from "./iri-template-context";
+import { IriTemplateFailureReason } from "./iri-template-failure-reason";
+import { IriTemplateKind } from "./iri-template-kind";
+import { IriTemplatePart } from "./iri-template-part";
 import { IriTemplateSyntaxError } from "./iri-template-syntax-error";
 import { IriTemplateTransforms } from "./iri-template-transforms";
-
-/**
- * What a template makes: the local part of an IRI or its namespace. They allow different slots.
- */
-export type IriTemplateKind = 'localPart' | 'namespace';
-
-/**
- * A part of a template: literal text or a slot.
- */
-export type IriTemplatePart =
-    | { readonly kind: 'text'; readonly text: string }
-    | { readonly kind: 'path'; readonly source: string; readonly path: PropertyPath; readonly language?: string; readonly transforms: readonly string[] }
-    | { readonly kind: 'counter'; readonly width: number }
-    | { readonly kind: 'uuid' }
-    | { readonly kind: 'ulid' }
-    | { readonly kind: 'prefix'; readonly prefix: string }
-    | { readonly kind: 'base' };
-
-/**
- * What a template is evaluated against.
- */
-export interface IriTemplateContext {
-    /**
-     * The resource being named; the paths of the slots start at it.
-     */
-    readonly subject: rdfjs.Term;
-
-    /**
-     * The statements the paths are followed in.
-     */
-    readonly graph: IndexedGraph;
-
-    /**
-     * The language of the literals a slot reads when it names none.
-     */
-    readonly language: string;
-
-    /**
-     * The namespaces of the prefixes the document declares, by prefix.
-     */
-    readonly prefixes: Readonly<Record<string, string>>;
-
-    /**
-     * The base IRI of the document, if it declares one.
-     */
-    readonly base?: string;
-}
-
-/**
- * Why a template could not be evaluated: a slot without a value, or with several.
- */
-export type IriTemplateGap =
-    | { readonly kind: 'pending'; readonly slot: string }
-    | { readonly kind: 'ambiguous'; readonly slot: string; readonly values: readonly string[] };
 
 /**
  * A template evaluated as far as the statements allow: its text, with the counters and
@@ -189,7 +138,7 @@ export class IriTemplate {
      * @param context What the template is evaluated against.
      * @returns The text, or why it cannot be given.
      */
-    evaluate(context: IriTemplateContext): { readonly kind: 'text'; readonly text: string } | IriTemplateGap {
+    evaluate(context: IriTemplateContext): { readonly kind: 'text'; readonly text: string } | IriTemplateFailureReason {
         let text = '';
 
         for (const part of this.parts) {
@@ -214,7 +163,7 @@ export class IriTemplate {
      * the existing IRIs the pattern matches, whose first group is the number.
      * @returns The text, or why it cannot be made.
      */
-    generate(context: IriTemplateContext, prefix: string, getNextNumber: (pattern: RegExp) => number): { readonly kind: 'text'; readonly text: string } | IriTemplateGap {
+    generate(context: IriTemplateContext, prefix: string, getNextNumber: (pattern: RegExp) => number): { readonly kind: 'text'; readonly text: string } | IriTemplateFailureReason {
         const resolved = this._getResolvedParts(context);
 
         if (!Array.isArray(resolved)) {
@@ -246,7 +195,7 @@ export class IriTemplate {
      * @returns Whether the text from `start` matches, or why the template gives no text. A slot
      * without a value is reported even when the text already differs before it.
      */
-    test(context: IriTemplateContext, text: string, start: number = 0): { readonly kind: 'match' } | { readonly kind: 'mismatch' } | IriTemplateGap {
+    test(context: IriTemplateContext, text: string, start: number = 0): { readonly kind: 'match' } | { readonly kind: 'mismatch' } | IriTemplateFailureReason {
         if (this.isGenerative) {
             return this._testPattern(context, text.slice(start));
         }
@@ -277,7 +226,7 @@ export class IriTemplate {
      * @param text The text to test.
      * @returns Whether the text matches, or why the template gives no text.
      */
-    private _testPattern(context: IriTemplateContext, text: string): { readonly kind: 'match' } | { readonly kind: 'mismatch' } | IriTemplateGap {
+    private _testPattern(context: IriTemplateContext, text: string): { readonly kind: 'match' } | { readonly kind: 'mismatch' } | IriTemplateFailureReason {
         const resolved = this._getResolvedParts(context);
 
         if (!Array.isArray(resolved)) {
@@ -293,7 +242,7 @@ export class IriTemplate {
      * @param context What the template is evaluated against.
      * @returns The pattern, anchored at both ends, or why it cannot be given.
      */
-    match(context: IriTemplateContext): { readonly kind: 'pattern'; readonly pattern: RegExp } | IriTemplateGap {
+    match(context: IriTemplateContext): { readonly kind: 'pattern'; readonly pattern: RegExp } | IriTemplateFailureReason {
         const resolved = this._getResolvedParts(context);
 
         if (!Array.isArray(resolved)) {
@@ -328,7 +277,7 @@ export class IriTemplate {
      * @param context What the template is evaluated against.
      * @returns The parts with their text, or why a slot has none.
      */
-    private _getResolvedParts(context: IriTemplateContext): ResolvedPart[] | IriTemplateGap {
+    private _getResolvedParts(context: IriTemplateContext): ResolvedPart[] | IriTemplateFailureReason {
         const resolved: ResolvedPart[] = [];
 
         for (const part of this.parts) {
@@ -356,7 +305,7 @@ export class IriTemplate {
      * @param context What the template is evaluated against.
      * @returns The text, or why the part has none.
      */
-    private static _getPartText(part: IriTemplatePart, context: IriTemplateContext): string | IriTemplateGap {
+    private static _getPartText(part: IriTemplatePart, context: IriTemplateContext): string | IriTemplateFailureReason {
         switch (part.kind) {
             case 'text':
                 return part.text;
@@ -379,7 +328,7 @@ export class IriTemplate {
      * @param context What the template is evaluated against.
      * @returns The text, or why the slot has none.
      */
-    private static _getPathText(part: Extract<IriTemplatePart, { kind: 'path' }>, context: IriTemplateContext): string | IriTemplateGap {
+    private static _getPathText(part: Extract<IriTemplatePart, { kind: 'path' }>, context: IriTemplateContext): string | IriTemplateFailureReason {
         const values = part.path.evaluate(context.subject, context.graph);
         const texts = IriTemplate._getTexts(values, part.transforms, part.language ?? context.language)
             ?? IriTemplate._getTexts(values, part.transforms, undefined);
@@ -481,6 +430,8 @@ export class IriTemplate {
      * @param kind What the template makes.
      * @param prefixes The namespaces of the prefixes the paths may use.
      * @returns The slot.
+     * @throws {IriTemplateSyntaxError} When the slot is empty, has options it does not take, or a
+     * path or transform that cannot be parsed.
      */
     private static _parseSlot(body: string, kind: IriTemplateKind, prefixes: Readonly<Record<string, string>>): IriTemplatePart {
         const [head, ...options] = body.split('|').map(piece => piece.trim());
@@ -508,6 +459,7 @@ export class IriTemplate {
      * Parse a counter slot.
      * @param options The options after the name: at most one, the width.
      * @returns The slot.
+     * @throws {IriTemplateSyntaxError} When the options are not a single width of one or two digits.
      */
     private static _parseCounter(options: readonly string[]): IriTemplatePart {
         if (options.length > 1 || (options.length === 1 && !/^[1-9]\d?$/.test(options[0]))) {
@@ -523,6 +475,8 @@ export class IriTemplate {
      * @param transforms The names of the transforms.
      * @param prefixes The namespaces of the prefixes the path may use.
      * @returns The slot.
+     * @throws {IriTemplateSyntaxError} When the path is empty or cannot be parsed, or a transform
+     * is unknown or out of place.
      */
     private static _parsePathSlot(head: string, transforms: readonly string[], prefixes: Readonly<Record<string, string>>): IriTemplatePart {
         const language = /@([a-zA-Z]+(?:-[a-zA-Z0-9]+)*)$/.exec(head);
@@ -552,9 +506,9 @@ export class IriTemplate {
      * @returns The path.
      * @throws {IriTemplateSyntaxError} When the path cannot be parsed.
      */
-    private static _parsePath(text: string, prefixes: Readonly<Record<string, string>>): PropertyPath {
+    private static _parsePath(text: string, prefixes: Readonly<Record<string, string>>): PropertyPathEvaluator {
         try {
-            return PropertyPath.parse(text, prefixes);
+            return PropertyPathEvaluator.parse(text, prefixes);
         } catch (error) {
             if (error instanceof SyntaxError) {
                 throw new IriTemplateSyntaxError(error.message);
@@ -568,6 +522,7 @@ export class IriTemplate {
      * Make sure a slot without options has none.
      * @param head The name of the slot.
      * @param options The options written after it.
+     * @throws {IriTemplateSyntaxError} When options are written.
      */
     private static _expectNoOptions(head: string, options: readonly string[]): void {
         if (options.length > 0) {
@@ -579,6 +534,8 @@ export class IriTemplate {
      * Make sure the slots of a template are allowed in its kind.
      * @param parts The parts of the template.
      * @param kind What the template makes.
+     * @throws {IriTemplateSyntaxError} When the template is empty, has more than one counter, or a
+     * slot that its kind does not allow.
      */
     private static _validate(parts: readonly IriTemplatePart[], kind: IriTemplateKind): void {
         if (parts.length === 0) {

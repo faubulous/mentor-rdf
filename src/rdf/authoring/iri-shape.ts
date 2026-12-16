@@ -1,55 +1,12 @@
 import * as rdfjs from "@rdfjs/types";
 import { SH } from "../../ontologies";
-import { IndexedGraph } from "../indexed-graph";
-import { IriTemplate, IriTemplateContext, IriTemplateGap } from "./iri-template";
-
-/**
- * The document a resource is named in: its statements, prefixes and base.
- */
-export interface IriDocument {
-    /**
-     * The statements of the document.
-     */
-    readonly graph: IndexedGraph;
-
-    /**
-     * The namespaces of the prefixes the document declares, by prefix; the empty prefix is `''`.
-     */
-    readonly prefixes: Readonly<Record<string, string>>;
-
-    /**
-     * The base IRI the document declares, if any.
-     */
-    readonly base?: string;
-}
-
-/**
- * The namespace of an IRI shape: fixed, or made by a template.
- */
-export type IriShapeNamespace = { readonly kind: 'fixed'; readonly iri: string } | { readonly kind: 'template'; readonly template: IriTemplate };
-
-/**
- * Why no IRI can be made or validated: a gap in the statements, no namespace at all, or a text that
- * cannot be part of an IRI.
- */
-export type IriShapeGap =
-    | IriTemplateGap
-    | { readonly kind: 'no-namespace' }
-    | { readonly kind: 'invalid'; readonly part: 'namespace' | 'localPart'; readonly text: string };
-
-/**
- * The result of making the IRI of a resource.
- */
-export type IriGenerationResult = { readonly kind: 'iri'; readonly iri: string } | IriShapeGap;
-
-/**
- * How the IRI of a resource conforms to its IRI shape.
- */
-export type IriConformance =
-    | { readonly kind: 'conforming' }
-    | { readonly kind: 'nonconforming'; readonly expected?: string }
-    | { readonly kind: 'external' }
-    | IriShapeGap;
+import { IriGenerationResult } from "./iri-generation-result";
+import { IriShapeContext } from "./iri-shape-context";
+import { IriShapeFailureReason } from "./iri-shape-failure-reason";
+import { IriShapeNamespace } from "./iri-shape-namespace";
+import { IriStatus } from "./iri-status";
+import { IriTemplate } from "./iri-template";
+import { IriTemplateContext } from "./iri-template-context";
 
 /**
  * Characters that cannot be part of the local part of an IRI written in a document.
@@ -62,37 +19,37 @@ const INVALID_LOCAL_PART = /[\s<>"{}|\\^`#]/u;
 const VALID_NAMESPACE = /^[a-z][a-z0-9+.-]*:\S*[#/:]$/i;
 
 /**
- * The conformance of an IRI that follows its rule; one object for all validations.
+ * The status of an IRI that follows its IRI shape; one object for all validations.
  */
-const CONFORMING: IriConformance = Object.freeze({ kind: 'conforming' });
+const CONFORMING: IriStatus = Object.freeze({ kind: 'conforming' });
 
 /**
- * The conformance of an IRI outside the namespace of its rule; one object for all validations.
+ * The status of an IRI outside the namespace of its IRI shape; one object for all validations.
  */
-const EXTERNAL: IriConformance = Object.freeze({ kind: 'external' });
+const EXTERNAL: IriStatus = Object.freeze({ kind: 'external' });
 
 /**
- * The gap of a document without a namespace; one object for all validations.
+ * The failure reason of a document without a namespace; one object for all validations.
  */
-const NO_NAMESPACE: IriShapeGap = Object.freeze({ kind: 'no-namespace' });
+const NO_NAMESPACE: IriShapeFailureReason = Object.freeze({ kind: 'no-namespace' });
 
 /**
- * The rule the IRIs of the focus nodes of one or more node shapes follow: a namespace and a template
+ * How the IRIs of the focus nodes of one or more node shapes are made: a namespace and a template
  * for the local part, read from a `shx:IriShape`.
  */
 export class IriShape {
     /**
-     * The IRI or blank node label of the `shx:IriShape` the rule was read from.
+     * The IRI or blank node label of the `shx:IriShape` the shape was read from.
      */
     readonly id: string;
 
     /**
-     * The node shapes that link to the rule by `shx:iri`.
+     * The node shapes that link to the shape by `shx:iri`.
      */
     readonly nodeShapes: readonly string[];
 
     /**
-     * The classes whose instances the rule names, from the `sh:targetClass` of its node shapes.
+     * The classes whose instances the shape names, from the `sh:targetClass` of its node shapes.
      */
     readonly targetClasses: readonly string[];
 
@@ -112,14 +69,14 @@ export class IriShape {
     readonly language: string;
 
     /**
-     * How serious a validation result about an IRI that does not follow the rule is: the IRI of
+     * How serious a validation result about an IRI that does not follow the shape is: the IRI of
      * `sh:Violation`, `sh:Warning` or `sh:Info`.
      */
     readonly severity: string;
 
     /**
-     * Create a rule.
-     * @param options The parts of the rule.
+     * Create an IRI shape.
+     * @param options The parts of the shape.
      */
     constructor(options: { id: string; nodeShapes: readonly string[]; targetClasses: readonly string[]; namespace?: IriShapeNamespace; localPart: IriTemplate; language?: string; severity?: string }) {
         this.id = options.id;
@@ -132,14 +89,14 @@ export class IriShape {
     }
 
     /**
-     * Get the namespace of the IRI of a resource: that of the rule, else the document's empty
+     * Get the namespace of the IRI of a resource: that of the shape, else the document's empty
      * prefix, else its base.
      * @param subject The resource.
-     * @param document The document it is named in.
+     * @param context The graph, prefixes and base the resource is named in.
      * @returns The namespace, or why there is none.
      */
-    resolveNamespace(subject: rdfjs.Term, document: IriDocument): { readonly kind: 'namespace'; readonly namespace: string } | IriShapeGap {
-        const namespace = this._getNamespace(this._getContext(subject, document));
+    resolveNamespace(subject: rdfjs.Term, context: IriShapeContext): { readonly kind: 'namespace'; readonly namespace: string } | IriShapeFailureReason {
+        const namespace = this._getNamespace(this._getTemplateContext(subject, context));
 
         return typeof namespace === 'string' ? { kind: 'namespace', namespace } : namespace;
     }
@@ -147,41 +104,41 @@ export class IriShape {
     /**
      * Make the IRI of a resource, with a new number for a counter and new identifiers.
      * @param subject The resource.
-     * @param document The document it is named in.
+     * @param context The graph, prefixes and base the resource is named in.
      * @param getNextNumber Gives the number a counter takes for the IRIs its pattern matches; see
      * {@link IriTemplate.getNextNumber}.
      * @returns The IRI, or why it cannot be made.
      */
-    generate(subject: rdfjs.Term, document: IriDocument, getNextNumber: (pattern: RegExp) => number = () => 1): IriGenerationResult {
-        return this._generate(this._getContext(subject, document), getNextNumber);
+    generate(subject: rdfjs.Term, context: IriShapeContext, getNextNumber: (pattern: RegExp) => number = () => 1): IriGenerationResult {
+        return this._generate(this._getTemplateContext(subject, context), getNextNumber);
     }
 
     /**
-     * Validate whether the IRI of a resource follows the rule. A resource outside the namespace of
-     * the rule, or outside the document's own namespace when the rule's cannot be resolved, is an
+     * Validate whether the IRI of a resource follows the shape. A resource outside the namespace of
+     * the shape, or outside the document's own namespace when the shape's cannot be resolved, is an
      * external declaration and is not validated.
      * @param subject The resource.
-     * @param document The document it is described in.
-     * @returns Whether it follows the rule, the IRI it should have where that is known, or why it
+     * @param context The graph, prefixes and base the resource is described in.
+     * @returns Whether it follows the shape, the IRI it should have where that is known, or why it
      * cannot be validated.
      */
-    validate(subject: rdfjs.NamedNode, document: IriDocument): IriConformance {
-        const context = this._getContext(subject, document);
-        const namespace = this._getNamespace(context);
+    validate(subject: rdfjs.NamedNode, context: IriShapeContext): IriStatus {
+        const templateContext = this._getTemplateContext(subject, context);
+        const namespace = this._getNamespace(templateContext);
 
         if (typeof namespace !== 'string') {
             if (namespace.kind === 'no-namespace') {
                 return namespace;
             }
 
-            return this._isInDocumentNamespace(subject, document) ? namespace : EXTERNAL;
+            return this._isInDocumentNamespace(subject, context) ? namespace : EXTERNAL;
         }
 
         if (!subject.value.startsWith(namespace)) {
             return EXTERNAL;
         }
 
-        const result = this.localPart.test(context, subject.value, namespace.length);
+        const result = this.localPart.test(templateContext, subject.value, namespace.length);
 
         if (result.kind === 'match') {
             return CONFORMING;
@@ -195,18 +152,18 @@ export class IriShape {
             return { kind: 'nonconforming' };
         }
 
-        const generated = this._generate(context, () => 1);
+        const generated = this._generate(templateContext, () => 1);
 
         return generated.kind === 'iri' ? { kind: 'nonconforming', expected: generated.iri } : generated;
     }
 
     /**
-     * Get the namespace of the IRI of a resource: that of the rule, else the document's empty
+     * Get the namespace of the IRI of a resource: that of the shape, else the document's empty
      * prefix, else its base.
      * @param context What the templates are evaluated against.
      * @returns The namespace, or why there is none.
      */
-    private _getNamespace(context: IriTemplateContext): string | IriShapeGap {
+    private _getNamespace(context: IriTemplateContext): string | IriShapeFailureReason {
         if (this.namespace?.kind === 'fixed') {
             return this.namespace.iri;
         }
@@ -251,26 +208,26 @@ export class IriShape {
     }
 
     /**
-     * Get what the templates of the rule are evaluated against for a resource.
+     * Get what the templates of the shape are evaluated against for a resource.
      * @param subject The resource.
-     * @param document The document it is named in.
-     * @returns The context.
+     * @param context The graph, prefixes and base the resource is named in.
+     * @returns The template context.
      */
-    private _getContext(subject: rdfjs.Term, document: IriDocument): IriTemplateContext {
-        return { subject, graph: document.graph, language: this.language, prefixes: document.prefixes, base: document.base };
+    private _getTemplateContext(subject: rdfjs.Term, context: IriShapeContext): IriTemplateContext {
+        return { subject, graph: context.graph, language: this.language, prefixes: context.prefixes, base: context.base };
     }
 
     /**
      * Indicate whether a resource is named in the document's own namespace: that of its empty
      * prefix or its base.
      * @param subject The resource.
-     * @param document The document.
+     * @param context The prefixes and base of the document.
      * @returns `true` when the IRI starts with one of them.
      */
-    private _isInDocumentNamespace(subject: rdfjs.NamedNode, document: IriDocument): boolean {
-        const emptyPrefix = document.prefixes[''];
+    private _isInDocumentNamespace(subject: rdfjs.NamedNode, context: IriShapeContext): boolean {
+        const emptyPrefix = context.prefixes[''];
 
         return (emptyPrefix !== undefined && subject.value.startsWith(emptyPrefix))
-            || (document.base !== undefined && subject.value.startsWith(document.base));
+            || (context.base !== undefined && subject.value.startsWith(context.base));
     }
 }

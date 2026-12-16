@@ -1,16 +1,13 @@
 import { RdfDataFactory } from "../rdf-data-factory";
-import { IriTemplate, IriTemplateContext, IriTemplateKind } from "./iri-template";
+import { IriTemplate } from "./iri-template";
+import { IriTemplateContext } from "./iri-template-context";
+import { IriTemplateKind } from "./iri-template-kind";
 import { IriTemplateSyntaxError } from "./iri-template-syntax-error";
-import { parseTurtle } from "./tests/helpers";
+import { DOCUMENT_PREFIXES, parseTurtle, PLANT_NAMESPACE, PREFIXES } from "./tests/helpers";
 
 const { namedNode } = RdfDataFactory;
 
-const PREFIXES = { rdfs: 'http://www.w3.org/2000/01/rdf-schema#', skos: 'http://www.w3.org/2004/02/skos/core#', sh: 'http://www.w3.org/ns/shacl#' };
-
-const DOCUMENT = parseTurtle(`
-PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
-PREFIX skos: <http://www.w3.org/2004/02/skos/core#>
-PREFIX : <https://example.org/plant#>
+const DOCUMENT = parseTurtle(`${DOCUMENT_PREFIXES}
 BASE <https://example.org/base/>
 
 :Pump rdfs:label "pump station"@en , "Pumpstation"@de .
@@ -23,13 +20,13 @@ BASE <https://example.org/base/>
 `);
 
 /**
- * The context a template is evaluated in for a resource of the test document.
- * @param localName The local name of the resource in `https://example.org/plant#`.
+ * Get the context a template is evaluated in for a resource of the test document.
+ * @param localName The local name of the resource in the test namespace.
  * @param language The default language.
  * @returns The context.
  */
-function contextOf(localName: string, language = 'en'): IriTemplateContext {
-    return { subject: namedNode(`https://example.org/plant#${localName}`), graph: DOCUMENT.graph, language, prefixes: DOCUMENT.prefixes, base: DOCUMENT.base };
+function getContext(localName: string, language = 'en'): IriTemplateContext {
+    return { subject: namedNode(PLANT_NAMESPACE + localName), graph: DOCUMENT.graph, language, prefixes: DOCUMENT.prefixes, base: DOCUMENT.base };
 }
 
 /**
@@ -78,46 +75,46 @@ describe("IriTemplate", () => {
 
     describe("evaluate", () => {
         it('reads a label in the language and transforms it', () => {
-            expect(parse('{rdfs:label|pascal}').evaluate(contextOf('Pump'))).toEqual({ kind: 'text', text: 'PumpStation' });
-            expect(parse('{rdfs:label|pascal}').evaluate(contextOf('Pump', 'de'))).toEqual({ kind: 'text', text: 'Pumpstation' });
-            expect(parse('{rdfs:label@de}').evaluate(contextOf('Pump'))).toEqual({ kind: 'text', text: 'Pumpstation' });
+            expect(parse('{rdfs:label|pascal}').evaluate(getContext('Pump'))).toEqual({ kind: 'text', text: 'PumpStation' });
+            expect(parse('{rdfs:label|pascal}').evaluate(getContext('Pump', 'de'))).toEqual({ kind: 'text', text: 'Pumpstation' });
+            expect(parse('{rdfs:label@de}').evaluate(getContext('Pump'))).toEqual({ kind: 'text', text: 'Pumpstation' });
         });
 
         it('falls back to literals without a language', () => {
-            expect(parse('{rdfs:label|pascal}').evaluate(contextOf('Valve'))).toEqual({ kind: 'text', text: 'Valve' });
+            expect(parse('{rdfs:label|pascal}').evaluate(getContext('Valve'))).toEqual({ kind: 'text', text: 'Valve' });
         });
 
         it('is pending without a value and ambiguous with several texts', () => {
-            expect(parse('{rdfs:label}').evaluate(contextOf('Unnamed'))).toEqual({ kind: 'pending', slot: 'rdfs:label' });
-            expect(parse('{rdfs:label}').evaluate(contextOf('Twice'))).toEqual({ kind: 'ambiguous', slot: 'rdfs:label', values: ['first', 'second'] });
-            expect(parse('{rdfs:label|pascal}').evaluate(contextOf('Same'))).toEqual({ kind: 'text', text: 'Same' });
+            expect(parse('{rdfs:label}').evaluate(getContext('Unnamed'))).toEqual({ kind: 'pending', slot: 'rdfs:label' });
+            expect(parse('{rdfs:label}').evaluate(getContext('Twice'))).toEqual({ kind: 'ambiguous', slot: 'rdfs:label', values: ['first', 'second'] });
+            expect(parse('{rdfs:label|pascal}').evaluate(getContext('Same'))).toEqual({ kind: 'text', text: 'Same' });
         });
 
         it('fills namespace slots from the document', () => {
-            expect(parse('{prefix:}x/', 'namespace').evaluate(contextOf('Pump'))).toEqual({ kind: 'text', text: 'https://example.org/plant#x/' });
-            expect(parse('{base}', 'namespace').evaluate(contextOf('Pump'))).toEqual({ kind: 'text', text: 'https://example.org/base/' });
-            expect(parse('{prefix:ex}', 'namespace').evaluate(contextOf('Pump'))).toEqual({ kind: 'pending', slot: 'prefix:ex' });
-            expect(parse('{skos:inScheme|iri}/', 'namespace').evaluate(contextOf('C000041'))).toEqual({ kind: 'text', text: 'https://example.org/schemes/plant/' });
+            expect(parse('{prefix:}x/', 'namespace').evaluate(getContext('Pump'))).toEqual({ kind: 'text', text: `${PLANT_NAMESPACE}x/` });
+            expect(parse('{base}', 'namespace').evaluate(getContext('Pump'))).toEqual({ kind: 'text', text: 'https://example.org/base/' });
+            expect(parse('{prefix:ex}', 'namespace').evaluate(getContext('Pump'))).toEqual({ kind: 'pending', slot: 'prefix:ex' });
+            expect(parse('{skos:inScheme|iri}/', 'namespace').evaluate(getContext('C000041'))).toEqual({ kind: 'text', text: 'https://example.org/schemes/plant/' });
         });
     });
 
     describe("generate", () => {
         it('numbers a counter after the highest number of the IRIs it matches', () => {
-            const existing = ['https://example.org/plant#C000041', 'https://example.org/plant#C000007', 'https://example.org/plant#Other12'];
-            const result = parse('C{counter|6}').generate(contextOf('New'), 'https://example.org/plant#', pattern => IriTemplate.getNextNumber(existing, pattern));
+            const existing = [`${PLANT_NAMESPACE}C000041`, `${PLANT_NAMESPACE}C000007`, `${PLANT_NAMESPACE}Other12`];
+            const result = parse('C{counter|6}').generate(getContext('New'), PLANT_NAMESPACE, pattern => IriTemplate.getNextNumber(existing, pattern));
 
             expect(result).toEqual({ kind: 'text', text: 'C000042' });
         });
 
         it('starts a counter at 1', () => {
-            expect(parse('C{counter|3}').generate(contextOf('New'), 'https://example.org/other#', pattern => IriTemplate.getNextNumber([], pattern))).toEqual({ kind: 'text', text: 'C001' });
+            expect(parse('C{counter|3}').generate(getContext('New'), 'https://example.org/other#', pattern => IriTemplate.getNextNumber([], pattern))).toEqual({ kind: 'text', text: 'C001' });
         });
 
         it('makes UUIDs and ULIDs that the pattern of the template matches', () => {
             for (const source of ['id-{uuid}', 'id-{ulid}']) {
                 const template = parse(source);
-                const generated = template.generate(contextOf('Pump'), '', () => 1);
-                const pattern = template.match(contextOf('Pump'));
+                const generated = template.generate(getContext('Pump'), '', () => 1);
+                const pattern = template.match(getContext('Pump'));
 
                 expect(generated.kind).toBe('text');
                 expect(pattern.kind).toBe('pattern');
@@ -128,7 +125,7 @@ describe("IriTemplate", () => {
 
     describe("match", () => {
         it('matches the text with any number for a counter', () => {
-            const result = parse('{rdfs:label|pascal}-{counter|2}').match(contextOf('Pump'));
+            const result = parse('{rdfs:label|pascal}-{counter|2}').match(getContext('Pump'));
 
             expect(result.kind).toBe('pattern');
 
@@ -141,7 +138,7 @@ describe("IriTemplate", () => {
         });
 
         it('escapes the text of slots', () => {
-            const result = parse('{rdfs:label}').match(contextOf('Pump'));
+            const result = parse('{rdfs:label}').match(getContext('Pump'));
 
             expect(result.kind === 'pattern' && result.pattern.test('pump station')).toBe(true);
             expect(result.kind === 'pattern' && result.pattern.test('pump.station')).toBe(false);
@@ -152,34 +149,34 @@ describe("IriTemplate", () => {
         it('compares a template whose slots give text as text', () => {
             const template = parse('{rdfs:label|pascal}');
 
-            expect(template.test(contextOf('Pump'), 'PumpStation')).toEqual({ kind: 'match' });
-            expect(template.test(contextOf('Pump'), 'Pump')).toEqual({ kind: 'mismatch' });
+            expect(template.test(getContext('Pump'), 'PumpStation')).toEqual({ kind: 'match' });
+            expect(template.test(getContext('Pump'), 'Pump')).toEqual({ kind: 'mismatch' });
         });
 
         it('matches a template with a counter by its pattern', () => {
             const template = parse('{rdfs:label|pascal}-{counter|2}');
 
-            expect(template.test(contextOf('Pump'), 'PumpStation-07')).toEqual({ kind: 'match' });
-            expect(template.test(contextOf('Pump'), 'PumpStation-7')).toEqual({ kind: 'mismatch' });
+            expect(template.test(getContext('Pump'), 'PumpStation-07')).toEqual({ kind: 'match' });
+            expect(template.test(getContext('Pump'), 'PumpStation-7')).toEqual({ kind: 'mismatch' });
         });
 
         it('tells why a template gives no text', () => {
-            expect(parse('{rdfs:label}').test(contextOf('Unnamed'), 'x')).toEqual({ kind: 'pending', slot: 'rdfs:label' });
+            expect(parse('{rdfs:label}').test(getContext('Unnamed'), 'x')).toEqual({ kind: 'pending', slot: 'rdfs:label' });
         });
 
         it('tells why a template gives no text even when the text differs before the slot', () => {
-            expect(parse('A{rdfs:label}').test(contextOf('Unnamed'), 'B')).toEqual({ kind: 'pending', slot: 'rdfs:label' });
-            expect(parse('A{rdfs:label}').test(contextOf('Twice'), 'B')).toMatchObject({ kind: 'ambiguous' });
+            expect(parse('A{rdfs:label}').test(getContext('Unnamed'), 'B')).toEqual({ kind: 'pending', slot: 'rdfs:label' });
+            expect(parse('A{rdfs:label}').test(getContext('Twice'), 'B')).toMatchObject({ kind: 'ambiguous' });
         });
 
         it('tests the text from a start position', () => {
-            const iri = 'https://example.org/plant#PumpStation';
-            const start = iri.indexOf('#') + 1;
+            const iri = `${PLANT_NAMESPACE}PumpStation`;
+            const start = PLANT_NAMESPACE.length;
 
-            expect(parse('{rdfs:label|pascal}').test(contextOf('Pump'), iri, start)).toEqual({ kind: 'match' });
-            expect(parse('{rdfs:label|pascal}-{counter|2}').test(contextOf('Pump'), `${iri}-07`, start)).toEqual({ kind: 'match' });
-            expect(parse('Pump').test(contextOf('Pump'), iri, start)).toEqual({ kind: 'mismatch' });
-            expect(parse('Station').test(contextOf('Pump'), iri, start)).toEqual({ kind: 'mismatch' });
+            expect(parse('{rdfs:label|pascal}').test(getContext('Pump'), iri, start)).toEqual({ kind: 'match' });
+            expect(parse('{rdfs:label|pascal}-{counter|2}').test(getContext('Pump'), `${iri}-07`, start)).toEqual({ kind: 'match' });
+            expect(parse('Pump').test(getContext('Pump'), iri, start)).toEqual({ kind: 'mismatch' });
+            expect(parse('Station').test(getContext('Pump'), iri, start)).toEqual({ kind: 'mismatch' });
         });
     });
 });

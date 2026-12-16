@@ -1,42 +1,106 @@
 import * as rdfjs from "@rdfjs/types";
-import { TurtleLexer, TurtleQuadReader } from "@faubulous/mentor-rdf-parsers";
+import { _OWL, _RDF, _RDFS, _SH, _SHX, _SKOS } from "../../../ontologies";
 import { QuadIndex } from "../../quad-index";
-import { IriDocument } from "../iri-shape";
-import { IriShapeReader, IriShapeReport } from "../iri-shape-reader";
+import { declarePrefixes, readTurtle } from "../../tests/helpers";
+import { IriShape } from "../iri-shape";
+import { IriShapeContext } from "../iri-shape-context";
+import { IriShapeNamespace } from "../iri-shape-namespace";
+import { IriShapeReader } from "../iri-shape-reader";
+import { IriShapeReport } from "../iri-shape-report";
+import { IriTemplate } from "../iri-template";
+import { IriValidationResult } from "../iri-validation-result";
 
 /**
- * Read a Turtle text with the reader the store loads documents with, and keep its prefixes and base.
+ * The namespace of the resources of the test documents, their empty prefix.
+ */
+export const PLANT_NAMESPACE = 'https://example.org/plant#';
+
+/**
+ * The namespace of the shapes of the test shape graphs, their empty prefix.
+ */
+export const SHAPES_NAMESPACE = 'https://example.org/shapes#';
+
+/**
+ * The namespace IRIs of the vocabularies the tests use, by prefix.
+ */
+export const PREFIXES: Readonly<Record<string, string>> = { owl: _OWL, rdf: _RDF, rdfs: _RDFS, skos: _SKOS, sh: _SH, shx: _SHX };
+
+/**
+ * The prefixes the shape graphs of the tests start with.
+ */
+export const SHAPE_PREFIXES = declarePrefixes({ ...PREFIXES, '': SHAPES_NAMESPACE });
+
+/**
+ * The prefixes the documents of the tests start with.
+ */
+export const DOCUMENT_PREFIXES = declarePrefixes({ ...PREFIXES, '': PLANT_NAMESPACE });
+
+/**
+ * Read a Turtle text into the context IRI shapes are validated in.
  * @param text The Turtle text.
- * @returns The document for IRI shapes, with the statements it was indexed from.
+ * @returns The context, with the statements its graph was indexed from.
  * @throws When the text has syntax errors.
  */
-export function parseTurtle(text: string): IriDocument & { readonly graph: QuadIndex; readonly quads: rdfjs.Quad[] } {
-    const reader = new TurtleQuadReader();
-    const quads = reader.read(new TurtleLexer().tokenize(text).tokens);
+export function parseTurtle(text: string): IriShapeContext & { readonly graph: QuadIndex; readonly quads: rdfjs.Quad[] } {
+    const document = readTurtle(text);
 
-    return { quads, prefixes: reader.namespaces, base: reader.baseIri, graph: new QuadIndex(quads) };
+    return { ...document, graph: new QuadIndex(document.quads) };
 }
 
 /**
  * Read the IRI shapes of a shape graph written in Turtle.
  * @param text The Turtle text of the shape graph.
  * @returns The shapes and the problems found.
+ * @throws When the text has syntax errors.
  */
 export function readShapes(text: string): IriShapeReport {
-    const parsed = parseTurtle(text);
+    const document = readTurtle(text);
 
-    return IriShapeReader.read(parsed.quads, parsed.prefixes);
+    return IriShapeReader.read(document.quads, document.prefixes);
 }
 
 /**
- * The prefixes the shape graphs of the tests start with.
+ * Create an IRI shape whose templates use the test prefixes.
+ * @param localPart The template of the local part.
+ * @param options The id of the shape, its target classes, and its namespace: an IRI, a template in
+ * a string, or none.
+ * @returns The shape.
+ * @throws {IriTemplateSyntaxError} When a template cannot be parsed.
  */
-export const SHAPE_PREFIXES = `
-PREFIX shx: <https://w3id.org/mentor-vscode/shacl/1.0#>
-PREFIX owl: <http://www.w3.org/2002/07/owl#>
-PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
-PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
-PREFIX skos: <http://www.w3.org/2004/02/skos/core#>
-PREFIX sh: <http://www.w3.org/ns/shacl#>
-PREFIX : <https://example.org/shapes#>
-`;
+export function createShape(localPart: string, options: { id?: string; targetClasses?: string[]; namespace?: { iri: string } | string } = {}): IriShape {
+    const id = options.id ?? '_:shape';
+
+    return new IriShape({
+        id,
+        nodeShapes: [id],
+        targetClasses: options.targetClasses ?? [],
+        namespace: createNamespace(options.namespace),
+        localPart: IriTemplate.parse(localPart, 'localPart', PREFIXES)
+    });
+}
+
+/**
+ * Create the namespace of an IRI shape.
+ * @param namespace An IRI, a template in a string, or none.
+ * @returns The namespace.
+ * @throws {IriTemplateSyntaxError} When the template cannot be parsed.
+ */
+function createNamespace(namespace: { iri: string } | string | undefined): IriShapeNamespace | undefined {
+    if (typeof namespace === 'string') {
+        return { kind: 'template', template: IriTemplate.parse(namespace, 'namespace', PREFIXES) };
+    }
+
+    return namespace ? { kind: 'fixed', iri: namespace.iri } : undefined;
+}
+
+/**
+ * Describe a validation result in short: its code, focus node, expected IRI and severity, with the
+ * test namespace written as `:` and SHACL as `sh:`.
+ * @param result The result.
+ * @returns The description; `-` stands for a missing focus node or expected IRI.
+ */
+export function describeResult(result: IriValidationResult): string {
+    const compact = (iri?: string) => iri?.replace(PLANT_NAMESPACE, ':') ?? '-';
+
+    return `${result.code} ${compact(result.focusNode?.value)} ${compact(result.expected)} ${result.severity.replace(_SH, 'sh:')}`;
+}

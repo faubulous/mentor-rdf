@@ -1,0 +1,39 @@
+import * as rdfjs from "@rdfjs/types";
+import { IriShape } from "./iri-shape";
+import { IriValidationStatusCode } from "./iri-validation-status-code";
+
+/**
+ * A result of validating the IRIs of a document, named after the SHACL validation result it
+ * resembles: about the IRI of a focus node, or about the document when it has none.
+ */
+export interface IriValidationResult {
+    /**
+     * What is wrong.
+     */
+    readonly code: IriValidationStatusCode;
+
+    /**
+     * The resource whose IRI the result is about; `undefined` for a result about the document.
+     */
+    readonly focusNode?: rdfjs.NamedNode;
+
+    /**
+     * How serious it is: the IRI of `sh:Violation`, `sh:Warning` or `sh:Info`.
+     */
+    readonly severity: string;
+
+    /**
+     * What is wrong, in a sentence for the author of the document.
+     */
+    readonly message: string;
+
+    /**
+     * The IRI the resource should have, where the statements tell it.
+     */
+    readonly expected?: string;
+
+    /**
+     * The IRI shape the resource is named by, where one applies.
+     */
+    readonly sourceShape?: IriShape;
+}

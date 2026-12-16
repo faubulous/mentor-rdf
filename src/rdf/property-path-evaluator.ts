@@ -1,29 +1,15 @@
 import * as rdfjs from "@rdfjs/types";
 import { RDF } from "../ontologies";
 import { IndexedGraph } from "./indexed-graph";
+import { PropertyPathStep } from "./property-path-step";
 import { QuadIndex } from "./quad-index";
-
-/**
- * One step of a property path: a predicate, followed forwards or, when inverse, backwards.
- */
-export interface PropertyPathStep {
-    /**
-     * The IRI of the predicate.
-     */
-    readonly predicate: string;
-
-    /**
-     * Whether the step goes from the object to the subject (`^p`).
-     */
-    readonly inverse: boolean;
-}
 
 /**
  * A property path as in SPARQL and SHACL, limited to sequences: predicates joined by `/`, each of
  * them inverse when it starts with `^`. A predicate is written as a prefixed name, as `<iri>` or as
  * `a` for `rdf:type`. Alternatives and repetition are not supported.
  */
-export class PropertyPath {
+export class PropertyPathEvaluator {
     /**
      * The steps of the path, in order.
      */
@@ -45,10 +31,10 @@ export class PropertyPath {
      * @throws {SyntaxError} When the path is empty, a step has no predicate or a prefix is not
      * declared.
      */
-    static parse(text: string, prefixes: Readonly<Record<string, string>>): PropertyPath {
-        const steps = PropertyPath._splitSteps(text).map(step => PropertyPath._parseStep(step, prefixes));
+    static parse(text: string, prefixes: Readonly<Record<string, string>>): PropertyPathEvaluator {
+        const steps = PropertyPathEvaluator._splitSteps(text).map(step => PropertyPathEvaluator._parseStep(step, prefixes));
 
-        return new PropertyPath(steps);
+        return new PropertyPathEvaluator(steps);
     }
 
     /**
@@ -123,12 +109,13 @@ export class PropertyPath {
      * @param text The step, e.g. `^sh:property`.
      * @param prefixes The namespaces of the prefixes, by prefix.
      * @returns The step.
+     * @throws {SyntaxError} When the step names no predicate or uses a prefix that is not declared.
      */
     private static _parseStep(text: string, prefixes: Readonly<Record<string, string>>): PropertyPathStep {
         const inverse = text.startsWith('^');
         const name = (inverse ? text.slice(1) : text).trim();
 
-        return { predicate: PropertyPath._getPredicateIri(name, prefixes), inverse };
+        return { predicate: PropertyPathEvaluator._getPredicateIri(name, prefixes), inverse };
     }
 
     /**
@@ -136,6 +123,7 @@ export class PropertyPath {
      * @param name The name: `a`, `<iri>` or a prefixed name.
      * @param prefixes The namespaces of the prefixes, by prefix.
      * @returns The IRI.
+     * @throws {SyntaxError} When the name is no predicate or its prefix is not declared.
      */
     private static _getPredicateIri(name: string, prefixes: Readonly<Record<string, string>>): string {
         if (name === 'a') {

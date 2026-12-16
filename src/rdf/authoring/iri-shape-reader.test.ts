@@ -1,5 +1,10 @@
-import { SH } from "../../ontologies";
-import { readShapes, SHAPE_PREFIXES } from "./tests/helpers";
+import { OWL, RDFS, SH, SKOS, _SHX } from "../../ontologies";
+import { readShapes, SHAPE_PREFIXES, SHAPES_NAMESPACE } from "./tests/helpers";
+
+/**
+ * The namespace of a version of the Mentor SHACL extensions the reader does not support.
+ */
+const UNSUPPORTED_NAMESPACE = _SHX.replace('/1.0#', '/1.1#');
 
 /**
  * The example shape graph of the specification of IRI shapes.
@@ -41,9 +46,9 @@ describe("IriShapeReader", () => {
 
         const [classes, , concepts] = shapes.shapes;
 
-        expect(classes.id).toBe('https://example.org/shapes#PascalLabelIri');
-        expect(classes.nodeShapes).toEqual(['https://example.org/shapes#ClassShape']);
-        expect(classes.targetClasses).toEqual(['http://www.w3.org/2002/07/owl#Class', 'http://www.w3.org/2000/01/rdf-schema#Class']);
+        expect(classes.id).toBe(`${SHAPES_NAMESPACE}PascalLabelIri`);
+        expect(classes.nodeShapes).toEqual([`${SHAPES_NAMESPACE}ClassShape`]);
+        expect(classes.targetClasses).toEqual([OWL.Class, RDFS.Class]);
         expect(classes.namespace).toBeUndefined();
         expect(concepts.namespace?.kind).toBe('template');
         expect(concepts.severity).toBe(SH.Violation);
@@ -58,8 +63,8 @@ describe("IriShapeReader", () => {
 `);
 
         expect(shapes.shapes).toHaveLength(1);
-        expect(shapes.shapes[0].nodeShapes).toEqual(['https://example.org/shapes#A', 'https://example.org/shapes#B']);
-        expect(shapes.shapes[0].targetClasses).toEqual(['http://www.w3.org/2002/07/owl#Class', 'http://www.w3.org/2004/02/skos/core#ConceptScheme']);
+        expect(shapes.shapes[0].nodeShapes).toEqual([`${SHAPES_NAMESPACE}A`, `${SHAPES_NAMESPACE}B`]);
+        expect(shapes.shapes[0].targetClasses).toEqual([OWL.Class, SKOS.ConceptScheme]);
     });
 
     it('takes a node shape that is a class as its own target', () => {
@@ -67,7 +72,7 @@ describe("IriShapeReader", () => {
 :Pump a sh:NodeShape, owl:Class ; shx:iri [ shx:localPart "P{counter}" ] .
 `);
 
-        expect(shapes.shapes[0].targetClasses).toEqual(['https://example.org/shapes#Pump']);
+        expect(shapes.shapes[0].targetClasses).toEqual([`${SHAPES_NAMESPACE}Pump`]);
     });
 
     it('reports incomplete IRI shapes and leaves them out', () => {
@@ -80,7 +85,7 @@ describe("IriShapeReader", () => {
 `);
 
         expect(shapes.isEmpty).toBe(true);
-        expect(problems.map(problem => [problem.code, problem.focusNode.replace('https://example.org/shapes#', '')])).toEqual([
+        expect(problems.map(problem => [problem.code, problem.focusNode.replace(SHAPES_NAMESPACE, '')])).toEqual([
             ['iri-shape-invalid', 'TwoLinks'],
             ['iri-shape-invalid', 'NoLocalPart'],
             ['iri-shape-invalid', 'NoTarget'],
@@ -91,10 +96,10 @@ describe("IriShapeReader", () => {
 
     it('reports terms of versions it does not support', () => {
         const { problems } = readShapes(`${SHAPE_PREFIXES}
-PREFIX shx11: <https://w3id.org/mentor-vscode/shacl/1.1#>
+PREFIX shx11: <${UNSUPPORTED_NAMESPACE}>
 :Shape a sh:NodeShape ; sh:targetClass owl:Class ; shx11:iri [ shx11:localPart "x" ] .
 `);
 
-        expect(problems).toEqual([expect.objectContaining({ code: 'iri-unsupported', focusNode: 'https://w3id.org/mentor-vscode/shacl/1.1#' })]);
+        expect(problems).toEqual([expect.objectContaining({ code: 'iri-unsupported', focusNode: UNSUPPORTED_NAMESPACE })]);
     });
 });

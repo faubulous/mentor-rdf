@@ -2,7 +2,7 @@ import * as rdfjs from "@rdfjs/types";
 import * as fs from "fs";
 import * as path from "path";
 import * as url from "url";
-import { BLANK_NODE_TOKEN_NAMES, createFileBlankNodeIdGenerator, getBlankNodeIdFromToken, TurtleLexer } from "@faubulous/mentor-rdf-parsers";
+import { BLANK_NODE_TOKEN_NAMES, createFileBlankNodeIdGenerator, getBlankNodeIdFromToken, TurtleLexer, TurtleQuadReader } from "@faubulous/mentor-rdf-parsers";
 import { Reasoner } from "../reasoners/reasoner";
 import { Store } from "../store";
 
@@ -114,4 +114,45 @@ export async function createStoreFromXmlFile(filePath: string, reasoner?: Reason
     const stream = fs.createReadStream(filePath);
 
     return new Store(reasoner).loadFromXmlStream(stream, graphUri, reasoner != null, true, onQuad);
+}
+/**
+ * The statements of a Turtle text, with the prefixes and the base it declares.
+ */
+export interface TurtleDocument {
+    /**
+     * The statements, in the order they are written.
+     */
+    readonly quads: rdfjs.Quad[];
+
+    /**
+     * The namespace IRIs of the declared prefixes, by prefix.
+     */
+    readonly prefixes: Record<string, string>;
+
+    /**
+     * The base IRI, when the text declares one.
+     */
+    readonly base: string | undefined;
+}
+
+/**
+ * Read a Turtle text with the reader the store loads documents with, and keep its prefixes and base.
+ * @param text The Turtle text.
+ * @returns The statements, prefixes and base of the text.
+ * @throws When the text has syntax errors.
+ */
+export function readTurtle(text: string): TurtleDocument {
+    const reader = new TurtleQuadReader();
+    const quads = reader.read(new TurtleLexer().tokenize(text).tokens);
+
+    return { quads, prefixes: reader.namespaces, base: reader.baseIri };
+}
+
+/**
+ * Write the Turtle prefix declarations of a set of namespaces.
+ * @param prefixes The namespace IRIs by prefix; the empty prefix is written as `:`.
+ * @returns One `PREFIX` line per namespace.
+ */
+export function declarePrefixes(prefixes: Readonly<Record<string, string>>): string {
+    return Object.entries(prefixes).map(([prefix, namespace]) => `PREFIX ${prefix}: <${namespace}>\n`).join('');
 }
