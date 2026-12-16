@@ -1,4 +1,4 @@
-import { RdfDataFactory } from "../rdf/rdf-data-factory";
+import { RdfDataFactory } from "../rdf-data-factory";
 import { IriTemplate, IriTemplateContext, IriTemplateKind } from "./iri-template";
 import { IriTemplateSyntaxError } from "./iri-template-syntax-error";
 import { parseTurtle } from "./tests/helpers";

@@ -1,8 +1,9 @@
 import * as rdfjs from "@rdfjs/types";
+import { IndexedGraph } from "../indexed-graph";
+import { PropertyPath } from "../property-path";
+import { escapeRegExp } from "../utils";
 import { IriTemplateSyntaxError } from "./iri-template-syntax-error";
 import { IriTemplateTransforms } from "./iri-template-transforms";
-import { QuadIndex } from "./quad-index";
-import { RdfPath } from "./rdf-path";
 
 /**
  * What a template makes: the local part of an IRI or its namespace. They allow different slots.
@@ -14,7 +15,7 @@ export type IriTemplateKind = 'localPart' | 'namespace';
  */
 export type IriTemplatePart =
     | { readonly kind: 'text'; readonly text: string }
-    | { readonly kind: 'path'; readonly source: string; readonly path: RdfPath; readonly language?: string; readonly transforms: readonly string[] }
+    | { readonly kind: 'path'; readonly source: string; readonly path: PropertyPath; readonly language?: string; readonly transforms: readonly string[] }
     | { readonly kind: 'counter'; readonly width: number }
     | { readonly kind: 'uuid' }
     | { readonly kind: 'ulid' }
@@ -33,7 +34,7 @@ export interface IriTemplateContext {
     /**
      * The statements the paths are followed in.
      */
-    readonly graph: QuadIndex;
+    readonly graph: IndexedGraph;
 
     /**
      * The language of the literals a slot reads when it names none.
@@ -192,7 +193,7 @@ export class IriTemplate {
         let text = '';
 
         for (const part of this.parts) {
-            const partText = IriTemplate._textOfPart(part, context);
+            const partText = IriTemplate._getPartText(part, context);
 
             if (typeof partText !== 'string') {
                 return partText;
@@ -214,7 +215,7 @@ export class IriTemplate {
      * @returns The text, or why it cannot be made.
      */
     generate(context: IriTemplateContext, prefix: string, getNextNumber: (pattern: RegExp) => number): { readonly kind: 'text'; readonly text: string } | IriTemplateGap {
-        const resolved = this._resolve(context);
+        const resolved = this._getResolvedParts(context);
 
         if (!Array.isArray(resolved)) {
             return resolved;
@@ -225,11 +226,11 @@ export class IriTemplate {
                 case 'text':
                     return part.text;
                 case 'counter':
-                    return String(getNextNumber(IriTemplate._counterPattern(prefix, resolved))).padStart(part.width, '0');
+                    return String(getNextNumber(IriTemplate._getCounterPattern(prefix, resolved))).padStart(part.width, '0');
                 case 'uuid':
                     return globalThis.crypto.randomUUID();
                 case 'ulid':
-                    return _ulid(Date.now());
+                    return IriTemplate._createUlid(Date.now());
             }
         }).join('');
 
@@ -254,7 +255,7 @@ export class IriTemplate {
         let matches = true;
 
         for (const part of this.parts) {
-            const partText = IriTemplate._textOfPart(part, context);
+            const partText = IriTemplate._getPartText(part, context);
 
             if (typeof partText !== 'string') {
                 return partText;
@@ -277,13 +278,13 @@ export class IriTemplate {
      * @returns Whether the text matches, or why the template gives no text.
      */
     private _testPattern(context: IriTemplateContext, text: string): { readonly kind: 'match' } | { readonly kind: 'mismatch' } | IriTemplateGap {
-        const resolved = this._resolve(context);
+        const resolved = this._getResolvedParts(context);
 
         if (!Array.isArray(resolved)) {
             return resolved;
         }
 
-        return new RegExp(`^${IriTemplate._patternOf(resolved)}$`, 'u').test(text) ? MATCH : MISMATCH;
+        return new RegExp(`^${IriTemplate._getPattern(resolved)}$`, 'u').test(text) ? MATCH : MISMATCH;
     }
 
     /**
@@ -293,13 +294,13 @@ export class IriTemplate {
      * @returns The pattern, anchored at both ends, or why it cannot be given.
      */
     match(context: IriTemplateContext): { readonly kind: 'pattern'; readonly pattern: RegExp } | IriTemplateGap {
-        const resolved = this._resolve(context);
+        const resolved = this._getResolvedParts(context);
 
         if (!Array.isArray(resolved)) {
             return resolved;
         }
 
-        return { kind: 'pattern', pattern: new RegExp(`^${IriTemplate._patternOf(resolved)}$`, 'u') };
+        return { kind: 'pattern', pattern: new RegExp(`^${IriTemplate._getPattern(resolved)}$`, 'u') };
     }
 
     /**
@@ -327,7 +328,7 @@ export class IriTemplate {
      * @param context What the template is evaluated against.
      * @returns The parts with their text, or why a slot has none.
      */
-    private _resolve(context: IriTemplateContext): ResolvedPart[] | IriTemplateGap {
+    private _getResolvedParts(context: IriTemplateContext): ResolvedPart[] | IriTemplateGap {
         const resolved: ResolvedPart[] = [];
 
         for (const part of this.parts) {
@@ -337,7 +338,7 @@ export class IriTemplate {
                 continue;
             }
 
-            const text = IriTemplate._textOfPart(part, context);
+            const text = IriTemplate._getPartText(part, context);
 
             if (typeof text !== 'string') {
                 return text;
@@ -355,7 +356,7 @@ export class IriTemplate {
      * @param context What the template is evaluated against.
      * @returns The text, or why the part has none.
      */
-    private static _textOfPart(part: IriTemplatePart, context: IriTemplateContext): string | IriTemplateGap {
+    private static _getPartText(part: IriTemplatePart, context: IriTemplateContext): string | IriTemplateGap {
         switch (part.kind) {
             case 'text':
                 return part.text;
@@ -364,7 +365,7 @@ export class IriTemplate {
             case 'base':
                 return context.base ?? { kind: 'pending', slot: 'base' };
             case 'path':
-                return IriTemplate._valueOf(part, context);
+                return IriTemplate._getPathText(part, context);
             default:
                 return '';
         }
@@ -378,10 +379,10 @@ export class IriTemplate {
      * @param context What the template is evaluated against.
      * @returns The text, or why the slot has none.
      */
-    private static _valueOf(part: Extract<IriTemplatePart, { kind: 'path' }>, context: IriTemplateContext): string | IriTemplateGap {
+    private static _getPathText(part: Extract<IriTemplatePart, { kind: 'path' }>, context: IriTemplateContext): string | IriTemplateGap {
         const values = part.path.evaluate(context.subject, context.graph);
-        const texts = IriTemplate._textsOf(values, part.transforms, part.language ?? context.language)
-            ?? IriTemplate._textsOf(values, part.transforms, undefined);
+        const texts = IriTemplate._getTexts(values, part.transforms, part.language ?? context.language)
+            ?? IriTemplate._getTexts(values, part.transforms, undefined);
 
         if (texts === undefined) {
             return { kind: 'pending', slot: part.source };
@@ -403,7 +404,7 @@ export class IriTemplate {
      * language and the IRIs.
      * @returns `undefined` for no value, the text of one value, or the distinct texts of several.
      */
-    private static _textsOf(values: readonly rdfjs.Term[], transforms: readonly string[], language: string | undefined): string | string[] | undefined {
+    private static _getTexts(values: readonly rdfjs.Term[], transforms: readonly string[], language: string | undefined): string | string[] | undefined {
         let first: string | undefined;
         let several: string[] | undefined;
 
@@ -449,8 +450,8 @@ export class IriTemplate {
      * @param resolved The resolved parts of the template.
      * @returns The pattern.
      */
-    private static _counterPattern(prefix: string, resolved: readonly ResolvedPart[]): RegExp {
-        return new RegExp(`^${_escape(prefix)}${IriTemplate._patternOf(resolved)}$`, 'u');
+    private static _getCounterPattern(prefix: string, resolved: readonly ResolvedPart[]): RegExp {
+        return new RegExp(`^${escapeRegExp(prefix)}${IriTemplate._getPattern(resolved)}$`, 'u');
     }
 
     /**
@@ -459,11 +460,11 @@ export class IriTemplate {
      * @param resolved The resolved parts.
      * @returns The source of the pattern, not anchored.
      */
-    private static _patternOf(resolved: readonly ResolvedPart[]): string {
+    private static _getPattern(resolved: readonly ResolvedPart[]): string {
         return resolved.map(part => {
             switch (part.kind) {
                 case 'text':
-                    return _escape(part.text);
+                    return escapeRegExp(part.text);
                 case 'counter':
                     return `(\\d{${part.width},})`;
                 case 'uuid':
@@ -541,7 +542,26 @@ export class IriTemplate {
             }
         }
 
-        return { kind: 'path', source: head, path: RdfPath.parse(pathText, prefixes), language: language?.[1], transforms };
+        return { kind: 'path', source: head, path: IriTemplate._parsePath(pathText, prefixes), language: language?.[1], transforms };
+    }
+
+    /**
+     * Parse the path of a slot.
+     * @param text The path.
+     * @param prefixes The namespaces of the prefixes the path may use.
+     * @returns The path.
+     * @throws {IriTemplateSyntaxError} When the path cannot be parsed.
+     */
+    private static _parsePath(text: string, prefixes: Readonly<Record<string, string>>): PropertyPath {
+        try {
+            return PropertyPath.parse(text, prefixes);
+        } catch (error) {
+            if (error instanceof SyntaxError) {
+                throw new IriTemplateSyntaxError(error.message);
+            }
+
+            throw error;
+        }
     }
 
     /**
@@ -579,33 +599,24 @@ export class IriTemplate {
             }
         }
     }
-}
 
-/**
- * Escape a text for use in a regular expression.
- * @param text The text.
- * @returns The escaped text.
- */
-function _escape(text: string): string {
-    return text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
-}
+    /**
+     * Make a ULID: a time stamp in milliseconds and random bits, in Crockford's base 32.
+     * @param time The time stamp in milliseconds.
+     * @returns The ULID, 26 characters.
+     */
+    private static _createUlid(time: number): string {
+        let timePart = '';
+        let remaining = time;
 
-/**
- * Make a ULID: a time stamp in milliseconds and random bits, in Crockford's base 32.
- * @param time The time stamp in milliseconds.
- * @returns The ULID, 26 characters.
- */
-function _ulid(time: number): string {
-    let timePart = '';
-    let remaining = time;
+        for (let index = 0; index < 10; index++) {
+            timePart = ULID_ALPHABET[remaining % 32] + timePart;
+            remaining = Math.floor(remaining / 32);
+        }
 
-    for (let index = 0; index < 10; index++) {
-        timePart = ULID_ALPHABET[remaining % 32] + timePart;
-        remaining = Math.floor(remaining / 32);
+        const random = globalThis.crypto.getRandomValues(new Uint8Array(16));
+        const randomPart = [...random].map(byte => ULID_ALPHABET[byte % 32]).join('');
+
+        return timePart + randomPart;
     }
-
-    const random = globalThis.crypto.getRandomValues(new Uint8Array(16));
-    const randomPart = [...random].map(byte => ULID_ALPHABET[byte % 32]).join('');
-
-    return timePart + randomPart;
 }

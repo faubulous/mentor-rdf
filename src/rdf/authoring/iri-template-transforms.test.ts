@@ -1,4 +1,4 @@
-import { RdfDataFactory } from "../rdf/rdf-data-factory";
+import { RdfDataFactory } from "../rdf-data-factory";
 import { IriTemplateTransforms } from "./iri-template-transforms";
 
 const { literal, namedNode } = RdfDataFactory;

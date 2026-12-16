@@ -1,8 +1,8 @@
 import * as rdfjs from "@rdfjs/types";
-import { IncrementalIriChecker } from "./incremental-iri-checker";
-import { IriDocumentChecker, IriReport } from "./iri-document-checker";
+import { IncrementalIriValidator } from "./incremental-iri-validator";
+import { IriValidator, IriValidationResult } from "./iri-validator";
 import { IriShape } from "./iri-shape";
-import { QuadIndex } from "./quad-index";
+import { QuadIndex } from "../quad-index";
 import { parseTurtle, readShapes, SHAPE_PREFIXES } from "./tests/helpers";
 
 const SHAPES = readShapes(`${SHAPE_PREFIXES}
@@ -56,22 +56,22 @@ function diff(before: readonly rdfjs.Quad[], after: readonly rdfjs.Quad[]) {
 }
 
 /**
- * Describe reports in short, in a stable order.
- * @param reports The reports.
- * @returns The code, the subject and the expected IRI of each.
+ * Describe validation results in short, in a stable order.
+ * @param results The results.
+ * @returns The code, the focus node and the expected IRI of each.
  */
-function summarize(reports: readonly IriReport[]): string[] {
-    return reports.map(report => `${report.code} ${report.subject?.value ?? ""} ${report.expected ?? ""}`.trim()).sort();
+function summarize(results: readonly IriValidationResult[]): string[] {
+    return results.map(result => `${result.code} ${result.focusNode?.value ?? ""} ${result.expected ?? ""}`.trim()).sort();
 }
 
 /**
- * A document that is edited step by step, checked incrementally and, for comparison, in full.
+ * A document that is edited step by step, validated incrementally and, for comparison, in full.
  */
 class EditedDocument {
     /**
-     * The incremental checker.
+     * The incremental validator.
      */
-    readonly checker: IncrementalIriChecker;
+    readonly validator: IncrementalIriValidator;
 
     /**
      * The statements of the current text.
@@ -86,53 +86,53 @@ class EditedDocument {
         const parsed = parseTurtle(PREFIXES + body);
 
         this._quads = parsed.quads;
-        this.checker = new IncrementalIriChecker(SHAPES, NO_SUPER_CLASSES, parsed.quads, parsed.prefixes);
+        this.validator = new IncrementalIriValidator(SHAPES, NO_SUPER_CLASSES, parsed.quads, parsed.prefixes);
     }
 
     /**
-     * Replace the text, and check that the incremental check gives what a full check gives.
+     * Replace the text, and check that the incremental validation gives what a full validation gives.
      * @param body The statements of the new text, after the prefixes.
-     * @returns The reports of the incremental check, in short.
+     * @returns The results of the incremental validation, in short.
      */
     edit(body: string): string[] {
         const parsed = parseTurtle(PREFIXES + body);
         const incremental = summarize(this.update(body));
 
-        expect(incremental).toEqual(summarize(new IriDocumentChecker(SHAPES, NO_SUPER_CLASSES).check(parsed)));
+        expect(incremental).toEqual(summarize(new IriValidator(SHAPES, NO_SUPER_CLASSES).validate(parsed)));
 
         return incremental;
     }
 
     /**
-     * Replace the text and check it incrementally only.
+     * Replace the text and validate it incrementally only.
      * @param body The statements of the new text, after the prefixes.
-     * @returns The reports of the incremental check.
+     * @returns The results of the incremental validation.
      */
-    update(body: string): IriReport[] {
+    update(body: string): IriValidationResult[] {
         const parsed = parseTurtle(PREFIXES + body);
 
-        this.checker.update(diff(this._quads, parsed.quads));
+        this.validator.update(diff(this._quads, parsed.quads));
         this._quads = parsed.quads;
 
-        return this.checker.check();
+        return this.validator.validate();
     }
 }
 
-describe("IncrementalIriChecker", () => {
+describe("IncrementalIriValidator", () => {
     afterEach(() => {
         vi.restoreAllMocks();
     });
 
-    it("checks a document in full at first", () => {
+    it("validates a document in full at first", () => {
         const document = new EditedDocument(':pump a owl:Class ; rdfs:label "Pump" .');
 
-        expect(summarize(document.checker.check())).toEqual(["iri-nonconforming https://example.org/plant#pump https://example.org/plant#Pump"]);
+        expect(summarize(document.validator.validate())).toEqual(["iri-nonconforming https://example.org/plant#pump https://example.org/plant#Pump"]);
     });
 
-    it("checks a resource again when its values change", () => {
+    it("validates a resource again when its values change", () => {
         const document = new EditedDocument(':Pump a owl:Class ; rdfs:label "Pump" .');
 
-        document.checker.check();
+        document.validator.validate();
 
         expect(document.edit(':Pump a owl:Class ; rdfs:label "Main Pump" .')).toEqual(["iri-nonconforming https://example.org/plant#Pump https://example.org/plant#MainPump"]);
         expect(document.edit(':Pump a owl:Class ; rdfs:label "Pump" .')).toEqual([]);
@@ -141,16 +141,16 @@ describe("IncrementalIriChecker", () => {
     it("evaluates the templates of the resources an edit does not touch only once", () => {
         const document = new EditedDocument(':Pump a owl:Class ; rdfs:label "Pump" .\n:Valve a owl:Class ; rdfs:label "Valve" .');
 
-        document.checker.check();
+        document.validator.validate();
 
-        const check = vi.spyOn(IriShape.prototype, "check");
+        const validate = vi.spyOn(IriShape.prototype, "validate");
 
         document.update(':Pump a owl:Class ; rdfs:label "Pumps" .\n:Valve a owl:Class ; rdfs:label "Valve" .');
 
-        expect(check.mock.calls.map(call => call[0].value)).toEqual(["https://example.org/plant#Pump"]);
+        expect(validate.mock.calls.map(call => call[0].value)).toEqual(["https://example.org/plant#Pump"]);
     });
 
-    it("checks a resource again when a resource its path passes through changes", () => {
+    it("validates a resource again when a resource its path passes through changes", () => {
         const before = ':PumpShape sh:targetClass :Pump ; sh:property :Pump-power .\n:Pump-power a sh:PropertyShape ; sh:path :power .';
 
         const document = new EditedDocument(before);
@@ -159,11 +159,11 @@ describe("IncrementalIriChecker", () => {
         expect(document.edit(before.replace("sh:targetClass :Pump", "sh:targetClass :Valve"))).toEqual(["iri-nonconforming https://example.org/plant#Pump-power https://example.org/plant#Valve-power"]);
     });
 
-    it("checks a resource again when the statement that points to it changes", () => {
+    it("validates a resource again when the statement that points to it changes", () => {
         const before = ':PumpShape sh:targetClass :Pump ; sh:property :Pump-power .\n:Pump-power a sh:PropertyShape ; sh:path :power .';
         const document = new EditedDocument(before);
 
-        document.checker.check();
+        document.validator.validate();
 
         expect(document.edit(before.replace(":PumpShape sh:targetClass :Pump ; sh:property :Pump-power .", ""))).toEqual(["iri-pending https://example.org/plant#Pump-power"]);
     });
@@ -171,7 +171,7 @@ describe("IncrementalIriChecker", () => {
     it("matches the shapes again when the types of a resource change", () => {
         const document = new EditedDocument(':pump a owl:Class ; rdfs:label "Pump" ; skos:prefLabel "pump" .');
 
-        document.checker.check();
+        document.validator.validate();
 
         expect(document.edit(':pump a skos:Concept ; rdfs:label "Pump" ; skos:prefLabel "pump" .')).toEqual([]);
         expect(document.edit(':pump rdfs:label "Pump" ; skos:prefLabel "pump" .')).toEqual([]);
@@ -181,23 +181,23 @@ describe("IncrementalIriChecker", () => {
     it("matches the shapes again when the class hierarchy changes elsewhere", () => {
         let superClasses: string[] = [];
         const parsed = parseTurtle(PREFIXES + ':pump a :Equipment ; rdfs:label "Pump" .');
-        const checker = new IncrementalIriChecker(SHAPES, { getSuperClasses: () => superClasses }, parsed.quads, parsed.prefixes);
+        const validator = new IncrementalIriValidator(SHAPES, { getSuperClasses: () => superClasses }, parsed.quads, parsed.prefixes);
 
-        expect(checker.check()).toEqual([]);
+        expect(validator.validate()).toEqual([]);
 
         superClasses = ["http://www.w3.org/2002/07/owl#Class"];
 
-        expect(summarize(checker.check())).toEqual(["iri-nonconforming https://example.org/plant#pump https://example.org/plant#Pump"]);
+        expect(summarize(validator.validate())).toEqual(["iri-nonconforming https://example.org/plant#pump https://example.org/plant#Pump"]);
     });
 
     it("forgets a statement the document wrote twice when an edit deletes it", () => {
         const document = new EditedDocument(':Pump a owl:Class ; rdfs:label "Pump", "Pump" .');
 
-        expect(document.checker.check()).toEqual([]);
+        expect(document.validator.validate()).toEqual([]);
         expect(document.edit(':Pump a owl:Class ; rdfs:label "Water pump" .')).toEqual(["iri-nonconforming https://example.org/plant#Pump https://example.org/plant#WaterPump"]);
     });
 
-    it("gives the reports of a full check over a series of edits", () => {
+    it("gives the results of a full validation over a series of edits", () => {
         const texts = [
             ':Pump a owl:Class ; rdfs:label "Pump" .\n:valve a owl:Class ; rdfs:label "Valve" .',
             ':Pump a owl:Class ; rdfs:label "Pump" .\n:valve a owl:Class ; rdfs:label "Valve" .\n:Pipe a owl:Class .',
@@ -210,7 +210,7 @@ describe("IncrementalIriChecker", () => {
         ];
         const document = new EditedDocument(texts[0]);
 
-        document.checker.check();
+        document.validator.validate();
 
         for (const text of [...texts, ...texts.reverse()]) {
             document.edit(text);

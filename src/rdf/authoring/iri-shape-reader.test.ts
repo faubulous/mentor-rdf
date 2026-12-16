@@ -1,3 +1,4 @@
+import { SH } from "../../ontologies";
 import { readShapes, SHAPE_PREFIXES } from "./tests/helpers";
 
 /**
@@ -45,7 +46,7 @@ describe("IriShapeReader", () => {
         expect(classes.targetClasses).toEqual(['http://www.w3.org/2002/07/owl#Class', 'http://www.w3.org/2000/01/rdf-schema#Class']);
         expect(classes.namespace).toBeUndefined();
         expect(concepts.namespace?.kind).toBe('template');
-        expect(concepts.severity).toBe('error');
+        expect(concepts.severity).toBe(SH.Violation);
         expect(concepts.language).toBe('de');
     });
 
@@ -79,7 +80,7 @@ describe("IriShapeReader", () => {
 `);
 
         expect(shapes.isEmpty).toBe(true);
-        expect(problems.map(problem => [problem.code, problem.subject.replace('https://example.org/shapes#', '')])).toEqual([
+        expect(problems.map(problem => [problem.code, problem.focusNode.replace('https://example.org/shapes#', '')])).toEqual([
             ['iri-shape-invalid', 'TwoLinks'],
             ['iri-shape-invalid', 'NoLocalPart'],
             ['iri-shape-invalid', 'NoTarget'],
@@ -94,6 +95,6 @@ PREFIX shx11: <https://w3id.org/mentor-vscode/shacl/1.1#>
 :Shape a sh:NodeShape ; sh:targetClass owl:Class ; shx11:iri [ shx11:localPart "x" ] .
 `);
 
-        expect(problems).toEqual([expect.objectContaining({ code: 'iri-unsupported', subject: 'https://w3id.org/mentor-vscode/shacl/1.1#' })]);
+        expect(problems).toEqual([expect.objectContaining({ code: 'iri-unsupported', focusNode: 'https://w3id.org/mentor-vscode/shacl/1.1#' })]);
     });
 });

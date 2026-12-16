@@ -1,4 +1,5 @@
-import { RdfDataFactory } from "../rdf/rdf-data-factory";
+import { SH } from "../../ontologies";
+import { RdfDataFactory } from "../rdf-data-factory";
 import { IriDocument, IriShape, IriShapeNamespace } from "./iri-shape";
 import { IriTemplate } from "./iri-template";
 import { parseTurtle } from "./tests/helpers";
@@ -54,7 +55,7 @@ describe("IriShape", () => {
         const shape = createShape('{rdfs:label}');
 
         expect(shape.language).toBe('en');
-        expect(shape.severity).toBe('warning');
+        expect(shape.severity).toBe(SH.Warning);
     });
 
     describe("resolveNamespace", () => {
@@ -97,35 +98,35 @@ describe("IriShape", () => {
         });
     });
 
-    describe("check", () => {
+    describe("validate", () => {
         it('accepts an IRI that follows the shape', () => {
-            expect(createShape('{rdfs:label|pascal}').check(namedNode(`${PLANT}PumpStation`), DOCUMENT)).toEqual({ kind: 'conforming' });
+            expect(createShape('{rdfs:label|pascal}').validate(namedNode(`${PLANT}PumpStation`), DOCUMENT)).toEqual({ kind: 'conforming' });
         });
 
         it('tells the IRI a resource should have', () => {
-            expect(createShape('{rdfs:label|pascal}').check(namedNode(`${PLANT}Valve_1`), DOCUMENT)).toEqual({ kind: 'nonconforming', expected: `${PLANT}Valve` });
+            expect(createShape('{rdfs:label|pascal}').validate(namedNode(`${PLANT}Valve_1`), DOCUMENT)).toEqual({ kind: 'nonconforming', expected: `${PLANT}Valve` });
         });
 
         it('accepts any number of a counter, and tells no IRI where the template makes one up', () => {
             const shape = createShape('C{counter|6}');
 
-            expect(shape.check(namedNode(`${PLANT}C000042`), DOCUMENT)).toEqual({ kind: 'conforming' });
-            expect(shape.check(namedNode(`${PLANT}Valve_1`), DOCUMENT)).toEqual({ kind: 'nonconforming' });
+            expect(shape.validate(namedNode(`${PLANT}C000042`), DOCUMENT)).toEqual({ kind: 'conforming' });
+            expect(shape.validate(namedNode(`${PLANT}Valve_1`), DOCUMENT)).toEqual({ kind: 'nonconforming' });
         });
 
         it('leaves resources outside the namespace alone', () => {
-            expect(createShape('{rdfs:label|pascal}').check(namedNode('https://other.org/Pump'), DOCUMENT)).toEqual({ kind: 'external' });
+            expect(createShape('{rdfs:label|pascal}').validate(namedNode('https://other.org/Pump'), DOCUMENT)).toEqual({ kind: 'external' });
         });
 
         it('reports a pending namespace only for resources in the namespace of the document', () => {
             const shape = createShape('{rdfs:label}', '{skos:inScheme|iri}/');
 
-            expect(shape.check(namedNode(`${PLANT}PumpStation`), DOCUMENT)).toEqual({ kind: 'pending', slot: 'skos:inScheme' });
-            expect(shape.check(namedNode('https://other.org/Pump'), DOCUMENT)).toEqual({ kind: 'external' });
+            expect(shape.validate(namedNode(`${PLANT}PumpStation`), DOCUMENT)).toEqual({ kind: 'pending', slot: 'skos:inScheme' });
+            expect(shape.validate(namedNode('https://other.org/Pump'), DOCUMENT)).toEqual({ kind: 'external' });
         });
 
         it('reports a document without a namespace', () => {
-            expect(createShape('{rdfs:label}').check(namedNode(`${PLANT}PumpStation`), withDeclarations({}))).toEqual({ kind: 'no-namespace' });
+            expect(createShape('{rdfs:label}').validate(namedNode(`${PLANT}PumpStation`), withDeclarations({}))).toEqual({ kind: 'no-namespace' });
         });
     });
 });

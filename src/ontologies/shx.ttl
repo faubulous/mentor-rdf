@@ -26,7 +26,7 @@ shx:iri a owl:ObjectProperty , rdf:Property ;
 
 shx:localPart a owl:DatatypeProperty , rdf:Property ;
 	rdfs:label "local part"@en ;
-	rdfs:comment "Template for the local part of the IRI: literal text with slots in braces. A slot reads values along an RDF path from the named resource, e.g. {rdfs:label|pascal} or {^sh:property}, or is one of {counter|6}, {uuid} and {ulid}. Transforms follow the path after '|': pascal, camel, snake, kebab, lower, upper, ascii, iri, namespace."@en ;
+	rdfs:comment "Template for the local part of the IRI: literal text with slots in braces. A slot reads values along a property path from the named resource, e.g. {rdfs:label|pascal} or {^sh:property}, or is one of {counter|6}, {uuid} and {ulid}. Transforms follow the path after '|': pascal, camel, snake, kebab, lower, upper, ascii, iri, namespace."@en ;
 	rdfs:domain shx:IriShape ;
 	rdfs:range xsd:string ;
 	rdfs:isDefinedBy <https://w3id.org/mentor-vscode/shacl/1.0> .
@@ -46,7 +46,7 @@ shx:language a owl:DatatypeProperty , rdf:Property ;
 
 shx:severity a owl:ObjectProperty , rdf:Property ;
 	rdfs:label "severity"@en ;
-	rdfs:comment "The severity of a report about an IRI that does not follow the IRI shape. Defaults to sh:Warning."@en ;
+	rdfs:comment "The severity of a validation result about an IRI that does not follow the IRI shape. Defaults to sh:Warning."@en ;
 	rdfs:domain shx:IriShape ;
 	rdfs:range sh:Severity ;
 	rdfs:isDefinedBy <https://w3id.org/mentor-vscode/shacl/1.0> .

@@ -1,5 +1,6 @@
 import * as rdfjs from "@rdfjs/types";
 import { RDF } from "../ontologies";
+import { IndexedGraph } from "./indexed-graph";
 
 /**
  * The result of a lookup that finds nothing; one array for all lookups.
@@ -22,15 +23,17 @@ interface SubjectEntry {
 }
 
 /**
- * An index over a set of quads that finds the objects of a subject and the subjects of an object
- * by a predicate in constant time. Equal quads are kept as given: the IRI templates compare the
- * values they read by their text, so a statement read twice gives the same text twice, which counts
- * once.
+ * An index over a set of quads held in memory, such as the statements of one document, that finds
+ * the objects of a subject and the subjects of an object by a predicate in constant time. It suits
+ * a small set of quads that is read often, and can record which terms a computation looked up, so
+ * that its result can be kept until one of their statements changes (see {@link recordReads}). The
+ * graphs of a {@link Store}, which has indexes of its own, are read through a {@link DatasetView}.
  *
- * The subjects of an object are indexed per predicate on the first lookup with that predicate,
- * since templates rarely read paths backwards.
+ * Equal quads are kept as given, and the graph of a quad is ignored. The subjects of an object are
+ * indexed per predicate on the first lookup with that predicate, since paths are rarely followed
+ * backwards.
  */
-export class QuadIndex {
+export class QuadIndex implements IndexedGraph {
     /**
      * The statements by the key of their subject, in the order the subjects were first added.
      */
@@ -106,7 +109,7 @@ export class QuadIndex {
      * A recording around this one sees the same reads.
      * @param run The function.
      * @param ignoredKey The key of a term the caller depends on anyway, such as the subject being
-     * checked, which is left out of the reads.
+     * validated, which is left out of the reads.
      * @returns Its result and the keys of the terms, see {@link getTermKey}. A key read several
      * times may be listed more than once.
      */

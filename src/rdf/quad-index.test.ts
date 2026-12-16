@@ -1,5 +1,5 @@
 import * as rdfjs from "@rdfjs/types";
-import { RdfDataFactory } from "../rdf/rdf-data-factory";
+import { RdfDataFactory } from "./rdf-data-factory";
 import { QuadIndex } from "./quad-index";
 
 const { namedNode, literal, blankNode } = RdfDataFactory;

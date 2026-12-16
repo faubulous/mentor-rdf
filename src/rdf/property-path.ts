@@ -1,12 +1,12 @@
 import * as rdfjs from "@rdfjs/types";
 import { RDF } from "../ontologies";
-import { IriTemplateSyntaxError } from "./iri-template-syntax-error";
+import { IndexedGraph } from "./indexed-graph";
 import { QuadIndex } from "./quad-index";
 
 /**
- * One step of an RDF path: a predicate, followed forwards or, when inverse, backwards.
+ * One step of a property path: a predicate, followed forwards or, when inverse, backwards.
  */
-export interface RdfPathStep {
+export interface PropertyPathStep {
     /**
      * The IRI of the predicate.
      */
@@ -19,21 +19,21 @@ export interface RdfPathStep {
 }
 
 /**
- * A sequence path in the syntax of SPARQL and SHACL property paths: predicates joined by `/`, each
- * of them inverse when it starts with `^`. A predicate is written as a prefixed name, as `<iri>`
- * or as `a` for `rdf:type`. Alternatives and repetition are not supported.
+ * A property path as in SPARQL and SHACL, limited to sequences: predicates joined by `/`, each of
+ * them inverse when it starts with `^`. A predicate is written as a prefixed name, as `<iri>` or as
+ * `a` for `rdf:type`. Alternatives and repetition are not supported.
  */
-export class RdfPath {
+export class PropertyPath {
     /**
      * The steps of the path, in order.
      */
-    readonly steps: readonly RdfPathStep[];
+    readonly steps: readonly PropertyPathStep[];
 
     /**
      * Create a path.
      * @param steps The steps of the path, in order.
      */
-    constructor(steps: readonly RdfPathStep[]) {
+    constructor(steps: readonly PropertyPathStep[]) {
         this.steps = steps;
     }
 
@@ -42,13 +42,13 @@ export class RdfPath {
      * @param text The path, e.g. `^sh:property/sh:targetClass`.
      * @param prefixes The namespaces of the prefixes the path may use, by prefix.
      * @returns The path.
-     * @throws {IriTemplateSyntaxError} When the path is empty, a step has no predicate or a prefix is
-     * not declared.
+     * @throws {SyntaxError} When the path is empty, a step has no predicate or a prefix is not
+     * declared.
      */
-    static parse(text: string, prefixes: Readonly<Record<string, string>>): RdfPath {
-        const steps = RdfPath._splitSteps(text).map(step => RdfPath._parseStep(step, prefixes));
+    static parse(text: string, prefixes: Readonly<Record<string, string>>): PropertyPath {
+        const steps = PropertyPath._splitSteps(text).map(step => PropertyPath._parseStep(step, prefixes));
 
-        return new RdfPath(steps);
+        return new PropertyPath(steps);
     }
 
     /**
@@ -56,10 +56,10 @@ export class RdfPath {
      * @param start The term the path starts at.
      * @param graph The statements the path is followed in.
      * @returns The terms at the end of the path, each once, in the order they were found. Do not
-     * change the array: for a path of one step that reaches at most one term, it is the array of
-     * the index itself, so that the common case of a slot reading one value allocates nothing.
+     * change the array: for a path of one step that reaches at most one term, it is the array the
+     * graph returned, so that the common case of reading one value allocates nothing.
      */
-    evaluate(start: rdfjs.Term, graph: QuadIndex): readonly rdfjs.Term[] {
+    evaluate(start: rdfjs.Term, graph: IndexedGraph): readonly rdfjs.Term[] {
         if (this.steps.length === 1) {
             const step = this.steps[0];
             const reached = step.inverse ? graph.getSubjects(step.predicate, start) : graph.getObjects(start, step.predicate);
@@ -124,11 +124,11 @@ export class RdfPath {
      * @param prefixes The namespaces of the prefixes, by prefix.
      * @returns The step.
      */
-    private static _parseStep(text: string, prefixes: Readonly<Record<string, string>>): RdfPathStep {
+    private static _parseStep(text: string, prefixes: Readonly<Record<string, string>>): PropertyPathStep {
         const inverse = text.startsWith('^');
         const name = (inverse ? text.slice(1) : text).trim();
 
-        return { predicate: RdfPath._resolveName(name, prefixes), inverse };
+        return { predicate: PropertyPath._getPredicateIri(name, prefixes), inverse };
     }
 
     /**
@@ -137,7 +137,7 @@ export class RdfPath {
      * @param prefixes The namespaces of the prefixes, by prefix.
      * @returns The IRI.
      */
-    private static _resolveName(name: string, prefixes: Readonly<Record<string, string>>): string {
+    private static _getPredicateIri(name: string, prefixes: Readonly<Record<string, string>>): string {
         if (name === 'a') {
             return RDF.type;
         }
@@ -149,14 +149,14 @@ export class RdfPath {
         const colon = name.indexOf(':');
 
         if (colon < 0 || /\s/.test(name)) {
-            throw new IriTemplateSyntaxError(name.length > 0 ? `'${name}' is not a predicate: write a prefixed name, <iri> or 'a'.` : 'A step of the path names no predicate.');
+            throw new SyntaxError(name.length > 0 ? `'${name}' is not a predicate: write a prefixed name, <iri> or 'a'.` : 'A step of the path names no predicate.');
         }
 
         const prefix = name.slice(0, colon);
         const namespace = prefixes[prefix];
 
         if (namespace === undefined) {
-            throw new IriTemplateSyntaxError(`The prefix '${prefix}:' is not declared.`);
+            throw new SyntaxError(`The prefix '${prefix}:' is not declared.`);
         }
 
         return namespace + name.slice(colon + 1);

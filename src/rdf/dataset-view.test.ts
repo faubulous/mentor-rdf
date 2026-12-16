@@ -349,3 +349,43 @@ describe("DatasetView spanning all graphs", () => {
         expect(asserted.size).toEqual(Array.from(asserted).length);
     });
 });
+
+describe("DatasetView as an indexed graph", () => {
+    const { namedNode, literal, quad } = RdfDataFactory;
+    const ex = (name: string) => namedNode(`http://example.org/${name}`);
+    const type = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
+    const g1 = "http://example.org/graph1";
+    const g2 = "http://example.org/graph2";
+
+    /**
+     * Create a store with statements in two graphs.
+     * @returns The store.
+     */
+    function createStore(): Store {
+        const store = new Store();
+
+        store.add(quad(ex("a"), namedNode(type), ex("Pump"), namedNode(g1)));
+        store.add(quad(ex("a"), namedNode(type), literal("not a class"), namedNode(g1)));
+        store.add(quad(ex("a"), ex("label"), literal("pump"), namedNode(g1)));
+        store.add(quad(ex("b"), ex("part"), ex("a"), namedNode(g1)));
+        store.add(quad(ex("c"), ex("part"), ex("a"), namedNode(g2)));
+
+        return store;
+    }
+
+    it('looks up objects, subjects and types within its graphs', () => {
+        const view = new DatasetView(createStore(), { graphUris: [g1] });
+
+        expect(view.getObjects(ex("a"), "http://example.org/label").map(term => term.value)).toEqual(["pump"]);
+        expect(view.getSubjects("http://example.org/part", ex("a")).map(term => term.value)).toEqual(["http://example.org/b"]);
+        expect(view.getTypes(ex("a"))).toEqual(["http://example.org/Pump"]);
+    });
+
+    it('tells its subjects, each once', () => {
+        const view = new DatasetView(createStore(), { graphUris: [g1] });
+
+        expect(view.hasSubject(ex("a"))).toBe(true);
+        expect(view.hasSubject(ex("c"))).toBe(false);
+        expect([...view.getAllSubjects()].map(term => term.value)).toEqual(["http://example.org/a", "http://example.org/b"]);
+    });
+});

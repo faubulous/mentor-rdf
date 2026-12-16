@@ -1,4 +1,4 @@
-import { RDF } from "../ontologies";
+import { RDF } from "../../ontologies";
 import { IriShape } from "./iri-shape";
 
 /**
@@ -34,7 +34,7 @@ export class IriShapeSet {
     /**
      * The IRIs of the predicates the shapes read: `rdf:type`, which tells the shape of a resource,
      * and the predicate of every step of the paths in their templates. An index over the statements
-     * of a document with these predicates is enough to check it.
+     * of a document with these predicates is enough to validate it.
      */
     readonly predicates: ReadonlySet<string>;
 
@@ -49,7 +49,7 @@ export class IriShapeSet {
      */
     constructor(shapes: readonly IriShape[]) {
         this.shapes = shapes;
-        this.predicates = IriShapeSet._predicatesOf(shapes);
+        this.predicates = IriShapeSet._getPredicates(shapes);
 
         for (const shape of shapes) {
             for (const targetClass of shape.targetClasses) {
@@ -65,7 +65,7 @@ export class IriShapeSet {
     }
 
     /**
-     * Indicate whether the set holds no shapes, so that nothing needs to be checked.
+     * Indicate whether the set holds no shapes, so that nothing needs to be validated.
      */
     get isEmpty(): boolean {
         return this.shapes.length === 0;
@@ -76,7 +76,7 @@ export class IriShapeSet {
      * @param shapes The shapes.
      * @returns The IRIs of the predicates, `rdf:type` first.
      */
-    private static _predicatesOf(shapes: readonly IriShape[]): ReadonlySet<string> {
+    private static _getPredicates(shapes: readonly IriShape[]): ReadonlySet<string> {
         const predicates = new Set<string>([RDF.type]);
 
         for (const shape of shapes) {
@@ -115,7 +115,7 @@ export class IriShapeSet {
                     known.set(type, this._matchClass(type, getSuperClasses));
                 }
 
-                nearest = IriShapeSet._nearer(nearest, known.get(type));
+                nearest = IriShapeSet._getNearer(nearest, known.get(type));
             }
 
             if (!nearest) {
@@ -125,7 +125,7 @@ export class IriShapeSet {
             let result = results.get(nearest);
 
             if (!result) {
-                result = IriShapeSet._resultOf(nearest);
+                result = IriShapeSet._getMatch(nearest);
                 results.set(nearest, result);
             }
 
@@ -138,7 +138,7 @@ export class IriShapeSet {
      * @param match The match.
      * @returns The result.
      */
-    private static _resultOf(match: ClassMatch): IriShapeMatch {
+    private static _getMatch(match: ClassMatch): IriShapeMatch {
         const shapes = [...match.shapes];
 
         return shapes.length === 1 ? { kind: 'shape', shape: shapes[0] } : { kind: 'conflict', shapes };
@@ -184,7 +184,7 @@ export class IriShapeSet {
      * @param second Another match.
      * @returns The combined match.
      */
-    private static _nearer(first: ClassMatch | undefined, second: ClassMatch | undefined): ClassMatch | undefined {
+    private static _getNearer(first: ClassMatch | undefined, second: ClassMatch | undefined): ClassMatch | undefined {
         if (!first || !second) {
             return first ?? second;
         }

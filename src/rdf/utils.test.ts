@@ -1,6 +1,6 @@
 import * as rdflib from 'rdflib';
 import { Literal } from '@rdfjs/types';
-import { toRdfjsTerm, toRdflibTerm } from './utils';
+import { escapeRegExp, toRdfjsTerm, toRdflibTerm } from './utils';
 import { RdfDataFactory } from './rdf-data-factory';
 
 const { namedNode, blankNode, literal } = RdfDataFactory;
@@ -93,5 +93,13 @@ describe('utils', () => {
 			);
 		});
 	});
-});
 
+	describe('escapeRegExp', () => {
+		it('escapes the characters that have a meaning in regular expressions', () => {
+			const text = 'https://example.org/a.b?(c)[d]{e}*+^$|\\';
+
+			expect(new RegExp(`^${escapeRegExp(text)}$`).test(text)).toBe(true);
+			expect(new RegExp(`^${escapeRegExp('a.b')}$`).test('axb')).toBe(false);
+		});
+	});
+});
