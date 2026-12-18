@@ -88,7 +88,7 @@ export class IriShapeReader {
             const nodeShapes = targeting.flatMap(shape => shape.nodeShapes);
             const message = `Several IRI shapes target <${targetClass}>: ${nodeShapes.map(nodeShape => `<${nodeShape}>`).join(', ')}. Its instances are not validated.`;
 
-            problems.push(...nodeShapes.map(focusNode => ({ code: 'iri-shape-conflict' as const, focusNode, message })));
+            problems.push(...nodeShapes.map(focusNode => ({ code: 'IriShapeConflict' as const, focusNode, message })));
         }
 
         return problems;
@@ -114,7 +114,7 @@ export class IriShapeReader {
         }
 
         return [...namespaces].map(namespace => ({
-            code: 'iri-unsupported',
+            code: 'UnsupportedShapeFeature',
             focusNode: namespace,
             message: `<${namespace}> is a version of the Mentor SHACL extensions this version of Mentor does not support; its IRI shapes are ignored.`
         }));
@@ -159,7 +159,7 @@ export class IriShapeReader {
 
         for (const { nodeShape, iriShapes } of linksByNodeShape.values()) {
             if (iriShapes.length > 1) {
-                problems.push({ code: 'iri-shape-invalid', focusNode: nodeShape.value, message: 'A node shape links to at most one IRI shape by shx:iri.' });
+                problems.push({ code: 'InvalidIriShape', focusNode: nodeShape.value, message: 'A node shape links to at most one IRI shape by shx:iri.' });
 
                 continue;
             }
@@ -189,7 +189,7 @@ export class IriShapeReader {
         const namespaces = graph.getObjects(iriShape, SHX.namespace);
 
         if (localParts.length !== 1 || localParts[0].termType !== 'Literal') {
-            problems.push({ code: 'iri-shape-invalid', focusNode, message: 'An IRI shape needs exactly one shx:localPart, a string.' });
+            problems.push({ code: 'InvalidIriShape', focusNode, message: 'An IRI shape needs exactly one shx:localPart, a string.' });
 
             return undefined;
         }
@@ -197,7 +197,7 @@ export class IriShapeReader {
         const invalidNamespace = IriShapeReader._findInvalidNamespace(namespaces);
 
         if (invalidNamespace) {
-            problems.push({ code: 'iri-shape-invalid', focusNode, message: invalidNamespace });
+            problems.push({ code: 'InvalidIriShape', focusNode, message: invalidNamespace });
 
             return undefined;
         }
@@ -205,7 +205,7 @@ export class IriShapeReader {
         const targetClasses = nodeShapes.flatMap(nodeShape => IriShapeReader._getTargetClasses(graph, nodeShape));
 
         if (targetClasses.length === 0) {
-            problems.push({ code: 'iri-shape-invalid', focusNode, message: 'The node shape names no resources: it has no sh:targetClass and is no class itself.' });
+            problems.push({ code: 'InvalidIriShape', focusNode, message: 'The node shape names no resources: it has no sh:targetClass and is no class itself.' });
 
             return undefined;
         }
@@ -222,7 +222,7 @@ export class IriShapeReader {
             });
         } catch (error) {
             if (error instanceof IriTemplateSyntaxError) {
-                problems.push({ code: 'iri-template-invalid', focusNode, message: error.message });
+                problems.push({ code: 'InvalidIriTemplate', focusNode, message: error.message });
 
                 return undefined;
             }
@@ -294,7 +294,7 @@ export class IriShapeReader {
             return severities[0].value;
         }
 
-        problems.push({ code: 'iri-shape-invalid', focusNode, message: 'An IRI shape has at most one shx:severity: sh:Violation, sh:Warning or sh:Info. sh:Warning applies.' });
+        problems.push({ code: 'InvalidIriShape', focusNode, message: 'An IRI shape has at most one shx:severity: sh:Violation, sh:Warning or sh:Info. sh:Warning applies.' });
 
         return undefined;
     }

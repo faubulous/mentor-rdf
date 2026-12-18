@@ -121,7 +121,7 @@ describe("IncrementalIriValidator", () => {
     it("validates a document in full at first", () => {
         const document = new EditedDocument(':pump a owl:Class ; rdfs:label "Pump" .');
 
-        expect(summarize(document.validator.validate())).toEqual(["iri-nonconforming :pump :Pump sh:Warning"]);
+        expect(summarize(document.validator.validate())).toEqual(["NonconformingIri :pump :Pump sh:Warning"]);
     });
 
     it("validates a resource again when its values change", () => {
@@ -129,7 +129,7 @@ describe("IncrementalIriValidator", () => {
 
         document.validator.validate();
 
-        expect(document.edit(':Pump a owl:Class ; rdfs:label "Main Pump" .')).toEqual(["iri-nonconforming :Pump :MainPump sh:Warning"]);
+        expect(document.edit(':Pump a owl:Class ; rdfs:label "Main Pump" .')).toEqual(["NonconformingIri :Pump :MainPump sh:Warning"]);
         expect(document.edit(':Pump a owl:Class ; rdfs:label "Pump" .')).toEqual([]);
     });
 
@@ -151,7 +151,7 @@ describe("IncrementalIriValidator", () => {
         const document = new EditedDocument(before);
 
         expect(document.edit(before)).toEqual([]);
-        expect(document.edit(before.replace("sh:targetClass :Pump", "sh:targetClass :Valve"))).toEqual(["iri-nonconforming :Pump-power :Valve-power sh:Warning"]);
+        expect(document.edit(before.replace("sh:targetClass :Pump", "sh:targetClass :Valve"))).toEqual(["NonconformingIri :Pump-power :Valve-power sh:Warning"]);
     });
 
     it("validates a resource again when the statement that points to it changes", () => {
@@ -160,7 +160,7 @@ describe("IncrementalIriValidator", () => {
 
         document.validator.validate();
 
-        expect(document.edit(before.replace(":PumpShape sh:targetClass :Pump ; sh:property :Pump-power .", ""))).toEqual(["iri-pending :Pump-power - sh:Warning"]);
+        expect(document.edit(before.replace(":PumpShape sh:targetClass :Pump ; sh:property :Pump-power .", ""))).toEqual(["PendingIri :Pump-power - sh:Warning"]);
     });
 
     it("matches the shapes again when the types of a resource change", () => {
@@ -170,7 +170,7 @@ describe("IncrementalIriValidator", () => {
 
         expect(document.edit(':pump a skos:Concept ; rdfs:label "Pump" ; skos:prefLabel "pump" .')).toEqual([]);
         expect(document.edit(':pump rdfs:label "Pump" ; skos:prefLabel "pump" .')).toEqual([]);
-        expect(document.edit(':pump a owl:Class ; rdfs:label "Pump" .')).toEqual(["iri-nonconforming :pump :Pump sh:Warning"]);
+        expect(document.edit(':pump a owl:Class ; rdfs:label "Pump" .')).toEqual(["NonconformingIri :pump :Pump sh:Warning"]);
     });
 
     it("matches the shapes again when the class hierarchy changes elsewhere", () => {
@@ -182,14 +182,14 @@ describe("IncrementalIriValidator", () => {
 
         superClasses = [OWL.Class];
 
-        expect(summarize(validator.validate())).toEqual(["iri-nonconforming :pump :Pump sh:Warning"]);
+        expect(summarize(validator.validate())).toEqual(["NonconformingIri :pump :Pump sh:Warning"]);
     });
 
     it("forgets a statement the document wrote twice when an edit deletes it", () => {
         const document = new EditedDocument(':Pump a owl:Class ; rdfs:label "Pump", "Pump" .');
 
         expect(document.validator.validate()).toEqual([]);
-        expect(document.edit(':Pump a owl:Class ; rdfs:label "Water pump" .')).toEqual(["iri-nonconforming :Pump :WaterPump sh:Warning"]);
+        expect(document.edit(':Pump a owl:Class ; rdfs:label "Water pump" .')).toEqual(["NonconformingIri :Pump :WaterPump sh:Warning"]);
     });
 
     it("gives the results of a full validation over a series of edits", () => {

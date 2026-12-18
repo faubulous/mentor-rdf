@@ -70,7 +70,7 @@ export class IriValidator {
 
             const result = this._getResult(subject, matched.shape, validateIri(subject, matched.shape), context);
 
-            if (result?.code === 'iri-no-namespace') {
+            if (result?.code === 'MissingIriNamespace') {
                 if (!namespaceReported) {
                     results.push(result);
                     namespaceReported = true;
@@ -98,11 +98,11 @@ export class IriValidator {
                 return undefined;
             case 'nonconforming':
                 if (status.expected !== undefined && this._isDefined(status.expected, context)) {
-                    return { code: 'iri-collision', focusNode, severity: SH.Violation, sourceShape, expected: status.expected, message: `The IRI should be <${status.expected}>, but that IRI is already defined.` };
+                    return { code: 'IriCollision', focusNode, severity: SH.Violation, sourceShape, expected: status.expected, message: `The IRI should be <${status.expected}>, but that IRI is already defined.` };
                 }
 
                 return {
-                    code: 'iri-nonconforming',
+                    code: 'NonconformingIri',
                     focusNode,
                     severity: sourceShape.severity,
                     sourceShape,
@@ -110,13 +110,13 @@ export class IriValidator {
                     message: status.expected !== undefined ? `The IRI does not follow its IRI shape; it should be <${status.expected}>.` : `The IRI does not follow its IRI shape '${sourceShape.localPart.source}'.`
                 };
             case 'pending':
-                return { code: 'iri-pending', focusNode, severity: SH.Warning, sourceShape, message: `The IRI cannot be made yet: {${status.slot}} has no value.` };
+                return { code: 'PendingIri', focusNode, severity: SH.Warning, sourceShape, message: `The IRI cannot be made yet: {${status.slot}} has no value.` };
             case 'ambiguous':
-                return { code: 'iri-template-ambiguous', focusNode, severity: SH.Warning, sourceShape, message: `The IRI cannot be made: {${status.slot}} has several values (${status.values.join(', ')}).` };
+                return { code: 'AmbiguousIriTemplate', focusNode, severity: SH.Warning, sourceShape, message: `The IRI cannot be made: {${status.slot}} has several values (${status.values.join(', ')}).` };
             case 'invalid':
-                return { code: 'iri-invalid', focusNode, severity: SH.Warning, sourceShape, message: `'${status.text}' cannot be the ${status.part === 'namespace' ? 'namespace' : 'local part'} of an IRI.` };
+                return { code: 'InvalidIri', focusNode, severity: SH.Warning, sourceShape, message: `'${status.text}' cannot be the ${status.part === 'namespace' ? 'namespace' : 'local part'} of an IRI.` };
             case 'no-namespace':
-                return { code: 'iri-no-namespace', severity: SH.Warning, sourceShape, message: 'No IRIs can be made in this document: it declares no empty prefix and no base, and the IRI shape names no namespace.' };
+                return { code: 'MissingIriNamespace', severity: SH.Warning, sourceShape, message: 'No IRIs can be made in this document: it declares no empty prefix and no base, and the IRI shape names no namespace.' };
         }
     }
 
@@ -139,6 +139,6 @@ export class IriValidator {
     private static _getConflictResult(focusNode: rdfjs.NamedNode, shapes: readonly IriShape[]): IriValidationResult {
         const names = shapes.flatMap(shape => shape.nodeShapes).map(nodeShape => `<${nodeShape}>`).join(', ');
 
-        return { code: 'iri-shape-conflict', focusNode, severity: SH.Warning, message: `Several IRI shapes apply to the resource equally: ${names}.` };
+        return { code: 'IriShapeConflict', focusNode, severity: SH.Warning, message: `Several IRI shapes apply to the resource equally: ${names}.` };
     }
 }

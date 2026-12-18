@@ -46,8 +46,8 @@ describe("IriValidator", () => {
 :Pump_Station a owl:Class ; rdfs:label "pump station" .
 :Concept1 a skos:Concept .
 `)).toEqual([
-            'iri-nonconforming :Pump_Station :PumpStation sh:Warning',
-            'iri-nonconforming :Concept1 - sh:Info'
+            'NonconformingIri :Pump_Station :PumpStation sh:Warning',
+            'NonconformingIri :Concept1 - sh:Info'
         ]);
     });
 
@@ -57,8 +57,8 @@ describe("IriValidator", () => {
 :Pump2 a owl:Class ; rdfs:label "pump" .
 :Valve2 a owl:Class ; rdfs:label "valve" .
 `, new IriValidator(SHAPES, { isDefinedElsewhere: iri => iri.endsWith('#Valve') }))).toEqual([
-            'iri-collision :Pump2 :Pump sh:Violation',
-            'iri-collision :Valve2 :Valve sh:Violation'
+            'IriCollision :Pump2 :Pump sh:Violation',
+            'IriCollision :Valve2 :Valve sh:Violation'
         ]);
     });
 
@@ -68,9 +68,9 @@ describe("IriValidator", () => {
 :Twice a owl:Class ; rdfs:label "one", "two" .
 :Odd a owl:Class ; rdfs:label "!!!" .
 `)).toEqual([
-            'iri-pending :Unnamed - sh:Warning',
-            'iri-template-ambiguous :Twice - sh:Warning',
-            'iri-invalid :Odd - sh:Warning'
+            'PendingIri :Unnamed - sh:Warning',
+            'AmbiguousIriTemplate :Twice - sh:Warning',
+            'InvalidIri :Odd - sh:Warning'
         ]);
     });
 
@@ -86,11 +86,11 @@ skos:Concept a owl:Class ; rdfs:label "Concept" .
     it('names instances of subclasses by the shape of their class', () => {
         const validator = new IriValidator(SHAPES, { getSuperClasses: classIri => classIri === `${PLANT_NAMESPACE}Term` ? [SKOS.Concept] : [] });
 
-        expect(validate(':Term1 a :Term .', validator)).toEqual(['iri-nonconforming :Term1 - sh:Info']);
+        expect(validate(':Term1 a :Term .', validator)).toEqual(['NonconformingIri :Term1 - sh:Info']);
     });
 
     it('reports resources that several shapes apply to equally', () => {
-        expect(validate(':plant a skos:ConceptScheme ; rdfs:label "plant" .')).toEqual(['iri-shape-conflict :plant - sh:Warning']);
+        expect(validate(':plant a skos:ConceptScheme ; rdfs:label "plant" .')).toEqual(['IriShapeConflict :plant - sh:Warning']);
     });
 
     it('reports a document without a namespace once', () => {
@@ -99,7 +99,7 @@ skos:Concept a owl:Class ; rdfs:label "Concept" .
 <https://example.org/B> a owl:Class ; rdfs:label "b" .
 `);
 
-        expect(new IriValidator(SHAPES).validate(document).map(describeResult)).toEqual(['iri-no-namespace - - sh:Warning']);
+        expect(new IriValidator(SHAPES).validate(document).map(describeResult)).toEqual(['MissingIriNamespace - - sh:Warning']);
     });
 
     it('validates nothing without shapes', () => {
@@ -113,6 +113,6 @@ skos:Concept a owl:Class ; rdfs:label "Concept" .
         const graph = new DatasetView(store, { graphUris: ['urn:document'], includeInferred: false });
 
         expect(new IriValidator(SHAPES).validate({ ...parsed, graph }).map(describeResult)).toEqual(new IriValidator(SHAPES).validate(parsed).map(describeResult));
-        expect(new IriValidator(SHAPES).validate({ ...parsed, graph }).map(describeResult)).toEqual(['iri-nonconforming :Pump_Station :PumpStation sh:Warning', 'iri-pending :Unnamed - sh:Warning']);
+        expect(new IriValidator(SHAPES).validate({ ...parsed, graph }).map(describeResult)).toEqual(['NonconformingIri :Pump_Station :PumpStation sh:Warning', 'PendingIri :Unnamed - sh:Warning']);
     });
 });
