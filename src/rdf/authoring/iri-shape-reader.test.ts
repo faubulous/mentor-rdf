@@ -86,11 +86,11 @@ describe("IriShapeReader", () => {
 
         expect(shapes.isEmpty).toBe(true);
         expect(problems.map(problem => [problem.code, problem.focusNode.replace(SHAPES_NAMESPACE, '')])).toEqual([
-            ['iri-shape-invalid', 'TwoLinks'],
-            ['iri-shape-invalid', 'NoLocalPart'],
-            ['iri-shape-invalid', 'NoTarget'],
-            ['iri-template-invalid', 'BadTemplate'],
-            ['iri-template-invalid', 'BadNamespace']
+            ['InvalidIriShape', 'TwoLinks'],
+            ['InvalidIriShape', 'NoLocalPart'],
+            ['InvalidIriShape', 'NoTarget'],
+            ['InvalidIriTemplate', 'BadTemplate'],
+            ['InvalidIriTemplate', 'BadNamespace']
         ]);
     });
 
@@ -100,7 +100,7 @@ PREFIX shx11: <${UNSUPPORTED_NAMESPACE}>
 :Shape a sh:NodeShape ; sh:targetClass owl:Class ; shx11:iri [ shx11:localPart "x" ] .
 `);
 
-        expect(problems).toEqual([expect.objectContaining({ code: 'iri-unsupported', focusNode: UNSUPPORTED_NAMESPACE })]);
+        expect(problems).toEqual([expect.objectContaining({ code: 'UnsupportedShapeFeature', focusNode: UNSUPPORTED_NAMESPACE })]);
     });
 
     it('accepts imports of the vocabulary of its version and reports those of others', () => {
@@ -110,7 +110,7 @@ PREFIX shx11: <${UNSUPPORTED_NAMESPACE}>
     owl:imports <${supported}>, <${supported}.0>, <${UNSUPPORTED_NAMESPACE.slice(0, -1)}.2> .
 `);
 
-        expect(problems).toEqual([expect.objectContaining({ code: 'iri-unsupported', focusNode: UNSUPPORTED_NAMESPACE })]);
+        expect(problems).toEqual([expect.objectContaining({ code: 'UnsupportedShapeFeature', focusNode: UNSUPPORTED_NAMESPACE })]);
     });
 
     it('reports IRI shapes that target the same class on each of their node shapes', () => {
@@ -124,9 +124,9 @@ PREFIX shx11: <${UNSUPPORTED_NAMESPACE}>
 
         expect(shapes.shapes).toHaveLength(3);
         expect(problems.map(problem => [problem.code, problem.focusNode.replace(SHAPES_NAMESPACE, '')])).toEqual([
-            ['iri-shape-conflict', 'A'],
-            ['iri-shape-conflict', 'B'],
-            ['iri-shape-conflict', 'C']
+            ['IriShapeConflict', 'A'],
+            ['IriShapeConflict', 'B'],
+            ['IriShapeConflict', 'C']
         ]);
         expect(problems[0].message).toContain(`<${OWL.Class}>`);
     });
@@ -139,9 +139,9 @@ PREFIX shx11: <${UNSUPPORTED_NAMESPACE}>
 `);
 
         expect(problems.map(problem => [problem.code, problem.focusNode.replace(SHAPES_NAMESPACE, '')])).toEqual([
-            ['iri-shape-invalid', 'BlankNamespace'],
-            ['iri-shape-invalid', 'NoNamespace'],
-            ['iri-shape-invalid', 'UnknownSeverity']
+            ['InvalidIriShape', 'BlankNamespace'],
+            ['InvalidIriShape', 'NoNamespace'],
+            ['InvalidIriShape', 'UnknownSeverity']
         ]);
         expect(shapes.shapes.map(shape => [shape.nodeShapes[0].replace(SHAPES_NAMESPACE, ''), shape.severity])).toEqual([['UnknownSeverity', SH.Warning]]);
     });

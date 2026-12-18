@@ -3,4 +3,4 @@
  * parsed, an IRI shape that is not complete or has invalid values, several IRI shapes that target
  * the same class, or terms of a version of the extensions this one does not support.
  */
-export type IriShapeStatusCode = 'iri-template-invalid' | 'iri-shape-invalid' | 'iri-shape-conflict' | 'iri-unsupported';
+export type IriShapeStatusCode = 'InvalidIriTemplate' | 'InvalidIriShape' | 'IriShapeConflict' | 'UnsupportedShapeFeature';
