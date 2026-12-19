@@ -1,6 +1,7 @@
 import * as rdfjs from "@rdfjs/types";
 import * as src from '../ontologies/src';
-import { RdfStore } from "rdf-stores";
+import { DataFactory } from "rdf-data-factory";
+import { RdfStore, RdfStoreIndexNestedMapQuoted, TermDictionaryNumberRecordFullTerms, TermDictionaryQuotedIndexed } from "rdf-stores";
 import { rdf, RDF } from '../ontologies';
 import { _RDF, _RDFA, _RDFS, _OWL, _SH, _SKOS, _SPARQL, _XSD } from "../ontologies";
 import { EventEmitter } from "stream";
@@ -9,6 +10,23 @@ import { RdfXmlParser } from "rdfxml-streaming-parser";
 import { toRdflibTerm } from "./utils";
 import { IToken, TurtleLexer, TurtleParser, TurtleReader, TurtleQuadReader, QuadReaderError, NQuadsLexer, NQuadsParser, NQuadsReader, createFileBlankNodeIdGenerator } from "@faubulous/mentor-rdf-parsers";
 import { DatasetView } from "./dataset-view";
+import { GraphScope } from "./graph-scope";
+
+/**
+ * The component orders of the store's indexes, layout F (ADR-0013): GSPO and GPOS answer lookups
+ * within one graph; SPOG answers lookups of a subject across graphs with one lookup.
+ */
+const INDEX_COMBINATIONS: ('subject' | 'predicate' | 'object' | 'graph')[][] = [
+    ['graph', 'subject', 'predicate', 'object'],
+    ['graph', 'predicate', 'object', 'subject'],
+    ['subject', 'predicate', 'object', 'graph'],
+];
+
+/**
+ * The number of graphs from which a lookup with a bound subject reads all graphs at once through
+ * the SPOG index, rather than one graph after the other.
+ */
+const UNION_LOOKUP_MIN_GRAPHS = 4;
 
 /**
  * Indicates an error when a triple is not found in the store.
@@ -37,7 +55,7 @@ export class Store implements rdfjs.DatasetCore<rdfjs.Quad> {
      * matching quad into a new store first, which costs hundreds of megabytes and
      * seconds for a graph the size of a workspace vocabulary.
      */
-    private _store = RdfStore.createDefault();
+    private _store = Store._createRdfStore();
 
     /**
      * The RDF dataset view of {@link _store}, used for the mutations and membership
@@ -464,12 +482,25 @@ export class Store implements rdfjs.DatasetCore<rdfjs.Quad> {
     }
 
     /**
+     * Creates an empty rdf-stores store with the indexes of layout F, and the term dictionary and
+     * index structure of `RdfStore.createDefault()`.
+     */
+    private static _createRdfStore(): RdfStore<number> {
+        return new RdfStore<number>({
+            indexCombinations: INDEX_COMBINATIONS,
+            indexConstructor: options => new RdfStoreIndexNestedMapQuoted(options),
+            dictionary: new TermDictionaryQuotedIndexed(new TermDictionaryNumberRecordFullTerms()),
+            dataFactory: new DataFactory(),
+        });
+    }
+
+    /**
      * Removes every quad from the store and releases the memory of the underlying store,
      * including its term dictionary, which never shrinks when quads are deleted. The
      * version counters keep increasing so that cached views and validators notice the change.
      */
     clear(): void {
-        this._store = RdfStore.createDefault();
+        this._store = Store._createRdfStore();
         this._ds = this._store.asDataset();
 
         for (const graphUri of this._graphVersions.keys()) {
@@ -611,18 +642,7 @@ export class Store implements rdfjs.DatasetCore<rdfjs.Quad> {
         const o = object as rdfjs.Term | null;
 
         if (graphUris !== undefined) {
-            const graphs = Array.isArray(graphUris) ? graphUris : [graphUris];
-
-            for (const graph of graphs.map(g => this.dataFactory.namedNode(g))) {
-                yield* this._store.readQuads(s, p, o, graph);
-
-                if (includeInferred !== false && this.reasoner) {
-                    const inferenceGraphUri = this.reasoner.targetUriGenerator.getGraphUri(graph.value);
-                    const inferenceGraph = this.dataFactory.namedNode(inferenceGraphUri);
-
-                    yield* this._store.readQuads(s, p, o, inferenceGraph);
-                }
-            }
+            yield* this.readGraphs(this._getGraphScope(graphUris, includeInferred), s, p, o);
         } else if (includeInferred === false && this.reasoner) {
             for (const quad of this._store.readQuads(s, p, o, null)) {
                 if (!this.isInferenceGraph(quad.graph)) {
@@ -632,6 +652,97 @@ export class Store implements rdfjs.DatasetCore<rdfjs.Quad> {
         } else {
             yield* this._store.readQuads(s, p, o, null);
         }
+    }
+
+    /**
+     * Gives the graphs a lookup in some graphs reads: each graph followed by its inference graph,
+     * when inferred statements are read.
+     * @param graphUris The graph URIs.
+     * @param includeInferred Whether to read the inference graphs, as {@link matchAll} takes it.
+     */
+    private _getGraphScope(graphUris: string | string[], includeInferred?: boolean): GraphScope {
+        const graphs: rdfjs.Quad_Graph[] = [];
+
+        for (const graphUri of Array.isArray(graphUris) ? graphUris : [graphUris]) {
+            graphs.push(this.dataFactory.namedNode(graphUri));
+
+            if (includeInferred !== false && this.reasoner) {
+                graphs.push(this.dataFactory.namedNode(this.reasoner.targetUriGenerator.getGraphUri(graphUri)));
+            }
+        }
+
+        return new GraphScope(graphs);
+    }
+
+    /**
+     * Reads the quads of a pattern in a scope of graphs, one graph after the other in the order of
+     * the scope, a graph listed twice read twice. Do not change the store while reading, as with
+     * {@link matchAll}.
+     *
+     * With a bound subject and at least {@link UNION_LOOKUP_MIN_GRAPHS} graphs, the SPOG index
+     * answers with one lookup across all graphs, and its quads are put in the order of the scope:
+     * the result is the same, but a lookup over the hundreds of graphs of a workspace costs about
+     * as much as a lookup in one graph.
+     * @param scope The graphs, in the order to read them.
+     * @param subject A subject or null to match any subject.
+     * @param predicate A predicate or null to match any predicate.
+     * @param object An object or null to match any object.
+     */
+    *readGraphs(scope: GraphScope, subject: rdfjs.Term | null, predicate: rdfjs.Term | null, object: rdfjs.Term | null): Generator<rdfjs.Quad> {
+        if (subject === null || scope.graphs.length < UNION_LOOKUP_MIN_GRAPHS) {
+            for (const graph of scope.graphs) {
+                yield* this._store.readQuads(subject, predicate, object, graph);
+            }
+        } else {
+            yield* this._readAcrossGraphs(scope, subject, predicate, object);
+        }
+    }
+
+    /**
+     * Reads the quads of a pattern in a scope with one lookup across all graphs, and gives them in
+     * the order of the scope, a quad of a graph listed twice twice.
+     * @param scope The graphs, in the order to read them.
+     * @param subject A subject.
+     * @param predicate A predicate or null to match any predicate.
+     * @param object An object or null to match any object.
+     */
+    private _readAcrossGraphs(scope: GraphScope, subject: rdfjs.Term, predicate: rdfjs.Term | null, object: rdfjs.Term | null): rdfjs.Quad[] {
+        const positioned: { position: number, quad: rdfjs.Quad }[] = [];
+
+        for (const quad of this._store.readQuads(subject, predicate, object, null)) {
+            for (const position of scope.getPositions(quad.graph)) {
+                positioned.push({ position, quad });
+            }
+        }
+
+        // The sort is stable: the quads of one graph keep the order of the index.
+        positioned.sort((a, b) => a.position - b.position);
+
+        return positioned.map(entry => entry.quad);
+    }
+
+    /**
+     * Counts the quads of a pattern in a scope of graphs, a graph listed twice counted twice, as
+     * {@link readGraphs} reads them.
+     * @param scope The graphs.
+     * @param subject A subject or null to match any subject.
+     * @param predicate A predicate or null to match any predicate.
+     * @param object An object or null to match any object.
+     */
+    countGraphs(scope: GraphScope, subject: rdfjs.Term | null, predicate: rdfjs.Term | null, object: rdfjs.Term | null): number {
+        let count = 0;
+
+        if (subject === null || scope.graphs.length < UNION_LOOKUP_MIN_GRAPHS) {
+            for (const graph of scope.graphs) {
+                count += this._store.countQuads(subject, predicate, object, graph);
+            }
+        } else {
+            for (const quad of this._store.readQuads(subject, predicate, object, null)) {
+                count += scope.getPositions(quad.graph).length;
+            }
+        }
+
+        return count;
     }
 
     /**
