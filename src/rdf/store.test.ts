@@ -1,6 +1,8 @@
 /// <reference types="vitest/globals" />
+import * as rdfjs from "@rdfjs/types";
 import { RdfDataFactory } from "./rdf-data-factory";
 import { createStoreFromFile, createStoreFromString, createStoreFromXmlFile, loadFile, readFile } from "./tests/helpers";
+import { GraphScope } from "./graph-scope";
 import { OwlReasoner } from "./reasoners/owl-reasoner";
 import { Store } from "./store";
 import { StoreFactory } from "./store-factory";
@@ -714,5 +716,114 @@ describe("Store inference graphs", () => {
         expect(asserted.length).toBeGreaterThan(0);
         expect(asserted.some(q => q.graph.value === inferenceGraph)).toBe(false);
         expect(Array.from(store.matchAll(undefined, null, null, null)).some(q => q.graph.value === inferenceGraph)).toBe(true);
+    });
+});
+
+describe("Store layout F", () => {
+    const { namedNode, literal, quad, defaultGraph } = RdfDataFactory;
+
+    const GRAPHS = ['workspace:///a.ttl', 'workspace:///b.ttl', 'workspace:///c.ttl', 'workspace:///d.ttl'];
+
+    const PUMP = namedNode('https://example.org/plant#Pump');
+
+    const LABEL = namedNode('http://www.w3.org/2000/01/rdf-schema#label');
+
+    const CLASS = namedNode('http://www.w3.org/2002/07/owl#Class');
+
+    /**
+     * A store with the same subject described in several graphs, with their inference graphs.
+     */
+    function createStore(): Store {
+        const store = new Store(new OwlReasoner());
+
+        GRAPHS.forEach((graph, index) => {
+            store.loadTurtle(`
+                @prefix owl: <http://www.w3.org/2002/07/owl#> .
+                @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+                @prefix : <https://example.org/plant#> .
+
+                :Pump a owl:Class ; rdfs:label "Pump ${index}" ; rdfs:subClassOf :Machine${index} .
+                :Valve${index} a owl:Class ; rdfs:label "Pump ${index}" .
+            `, graph, true);
+        });
+
+        return store;
+    }
+
+    /**
+     * Reads a pattern one graph after the other, as the store did before layout F.
+     */
+    function readOneByOne(store: Store, graphs: rdfjs.Quad_Graph[], s: rdfjs.Term | null, p: rdfjs.Term | null, o: rdfjs.Term | null): rdfjs.Quad[] {
+        return graphs.flatMap(graph => Array.from(store.matchQuads(s, p, o, graph)));
+    }
+
+    /**
+     * The graph lists to compare: empty, one graph, several in any order, a graph twice, an
+     * unknown graph, the default graph, and every graph of the store with the inference graphs.
+     * The lists of four graphs or more are read with one lookup across all graphs.
+     */
+    function getGraphLists(store: Store): rdfjs.Quad_Graph[][] {
+        const [a, b, c, d] = GRAPHS.map(graph => namedNode(graph));
+
+        return [
+            [],
+            [a],
+            [c, a],
+            [d, b, a, c],
+            [a, a, b, c],
+            [b, namedNode('workspace:///unknown.ttl'), a, d],
+            [defaultGraph(), a, b, c],
+            store.getGraphs().map(graph => namedNode(graph)).reverse(),
+        ];
+    }
+
+    it('keeps its statements in the indexes GSPO, GPOS and SPOG, also after it is cleared', () => {
+        const store = createStore();
+        const getOrders = () => (store as any)._store.indexesWrapped.map((index: { componentOrder: string[] }) => index.componentOrder.map(c => c[0]).join(''));
+
+        expect(getOrders()).toEqual(['gspo', 'gpos', 'spog']);
+
+        store.clear();
+
+        expect(getOrders()).toEqual(['gspo', 'gpos', 'spog']);
+    });
+
+    it('reads every pattern in a list of graphs as reading one graph after the other does, in the same order', () => {
+        const store = createStore();
+
+        for (const graphs of getGraphLists(store)) {
+            for (const s of [null, PUMP]) {
+                for (const p of [null, LABEL]) {
+                    for (const o of [null, CLASS, literal('Pump 2')]) {
+                        const expected = readOneByOne(store, graphs, s, p, o);
+
+                        expect(Array.from(store.readGraphs(new GraphScope(graphs), s, p, o))).toEqual(expected);
+                        expect(store.countGraphs(new GraphScope(graphs), s, p, o)).toBe(expected.length);
+                    }
+                }
+            }
+        }
+    });
+
+    it('reads a list of graph URIs with and without their inference graphs in the order of the list', () => {
+        const store = createStore();
+        const reasoner = store.reasoner!;
+        const graphs = [GRAPHS[2], GRAPHS[0]];
+        const withInferred = graphs.flatMap(graph => [namedNode(graph), namedNode(reasoner.targetUriGenerator.getGraphUri(graph))]);
+
+        expect(Array.from(store.matchAll(graphs, PUMP, null, null))).toEqual(readOneByOne(store, withInferred, PUMP, null, null));
+        expect(Array.from(store.matchAll(graphs, PUMP, null, null, false))).toEqual(readOneByOne(store, graphs.map(graph => namedNode(graph)), PUMP, null, null));
+        expect(store.first(graphs, PUMP, LABEL, null).object.value).toBe('Pump 2');
+    });
+
+    it('counts and iterates a dataset view over a list of graphs as before', () => {
+        const store = createStore();
+        const view = store.getDataset([GRAPHS[3], GRAPHS[1]], false).match(PUMP);
+        const expected = readOneByOne(store, [namedNode(GRAPHS[3]), namedNode(GRAPHS[1])], PUMP, null, null);
+
+        expect(Array.from(view)).toEqual(expected);
+        expect(view.size).toBe(expected.length);
+        expect(view.has(quad(PUMP, LABEL, literal('Pump 1'), namedNode(GRAPHS[1])))).toBe(true);
+        expect(view.has(quad(PUMP, LABEL, literal('Pump 0'), namedNode(GRAPHS[0])))).toBe(false);
     });
 });

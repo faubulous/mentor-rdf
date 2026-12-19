@@ -1,5 +1,6 @@
 import * as rdfjs from "@rdfjs/types";
 import { rdf } from "../ontologies";
+import { GraphScope } from "./graph-scope";
 import { IndexedGraph } from "./indexed-graph";
 import { QuadIndex } from "./quad-index";
 import type { Store } from "./store";
@@ -18,6 +19,13 @@ export interface DatasetViewOptions {
      * the view to graphs that cannot be expressed as URIs, such as the default graph.
      */
     graphs?: readonly rdfjs.Quad_Graph[];
+
+    /**
+     * A prepared graph scope, read as it is: no inference graphs are added and no graph is
+     * dropped as a duplicate. Takes precedence over `graphs` and `graphUris`. Views narrowed with
+     * {@link DatasetView.match} share the scope of their view, so it is prepared only once.
+     */
+    scope?: GraphScope;
 
     /**
      * Restrict the view to quads with this subject.
@@ -59,10 +67,10 @@ export class DatasetView implements rdfjs.DatasetCore<rdfjs.Quad>, IndexedGraph 
     private readonly _o: rdfjs.Term | null;
 
     /**
-     * The graph terms the view is scoped to, including inference graphs if enabled.
-     * `undefined` means the view spans all graphs; an empty array means the view is provably empty.
+     * The graphs the view is scoped to, including inference graphs if enabled.
+     * `undefined` means the view spans all graphs; an empty scope means the view is provably empty.
      */
-    private readonly _scope?: readonly rdfjs.Quad_Graph[];
+    private readonly _scope?: GraphScope;
 
     /**
      * Whether the quads of the inference graphs are left out of a view that spans all graphs.
@@ -82,11 +90,18 @@ export class DatasetView implements rdfjs.DatasetCore<rdfjs.Quad>, IndexedGraph 
         this._s = options.subject ?? null;
         this._p = options.predicate ?? null;
         this._o = options.object ?? null;
-        this._scope = DatasetView._resolveScope(store, options);
+        this._scope = options.scope ?? DatasetView._resolveScope(store, options);
         this._excludeInferred = this._scope === undefined && options.includeInferred === false && store.reasoner !== undefined;
     }
 
-    private static _resolveScope(store: Store, options: DatasetViewOptions): rdfjs.Quad_Graph[] | undefined {
+    /**
+     * Prepares the scope of the given graphs: each graph once, followed by its inference graph
+     * when inferred statements are included.
+     * @param store The store.
+     * @param options The options of the view.
+     * @returns The scope, or `undefined` when the view spans all graphs.
+     */
+    private static _resolveScope(store: Store, options: DatasetViewOptions): GraphScope | undefined {
         const graphs = options.graphs ?? options.graphUris?.map(uri => store.dataFactory.namedNode(uri));
 
         if (graphs === undefined) {
@@ -113,7 +128,7 @@ export class DatasetView implements rdfjs.DatasetCore<rdfjs.Quad>, IndexedGraph 
             }
         }
 
-        return scope;
+        return new GraphScope(scope);
     }
 
     /**
@@ -134,9 +149,7 @@ export class DatasetView implements rdfjs.DatasetCore<rdfjs.Quad>, IndexedGraph 
                 n -= this._countInferred();
             }
         } else {
-            for (const graph of this._scope) {
-                n += this._store.countQuads(this._s, this._p, this._o, graph);
-            }
+            n = this._store.countGraphs(this._scope, this._s, this._p, this._o);
         }
 
         this._cachedSize = n;
@@ -194,7 +207,7 @@ export class DatasetView implements rdfjs.DatasetCore<rdfjs.Quad>, IndexedGraph 
             return false;
         }
 
-        if (this._scope !== undefined && !this._scope.some(graph => graph.equals(quad.graph))) {
+        if (this._scope !== undefined && !this._scope.has(quad.graph)) {
             return false;
         }
 
@@ -224,17 +237,17 @@ export class DatasetView implements rdfjs.DatasetCore<rdfjs.Quad>, IndexedGraph 
 
         if (graph != null) {
             if (this._excludeInferred && this._store.isInferenceGraph(graph as rdfjs.Quad_Graph)) {
-                scope = [];
-            } else if (scope === undefined || scope.some(g => g.equals(graph))) {
-                scope = [graph as rdfjs.Quad_Graph];
+                scope = new GraphScope([]);
+            } else if (scope === undefined || scope.has(graph)) {
+                scope = new GraphScope([graph as rdfjs.Quad_Graph]);
             } else {
-                scope = [];
+                scope = new GraphScope([]);
             }
         }
 
         // A conflicting term constraint makes the view provably empty.
         if (s === undefined || p === undefined || o === undefined) {
-            scope = [];
+            scope = new GraphScope([]);
         }
 
         // The scope of this view is already resolved: a scoped view is narrowed to its graphs as
@@ -243,7 +256,7 @@ export class DatasetView implements rdfjs.DatasetCore<rdfjs.Quad>, IndexedGraph 
             subject: s ?? this._s,
             predicate: p ?? this._p,
             object: o ?? this._o,
-            graphs: scope,
+            scope,
             includeInferred: scope !== undefined || this._excludeInferred ? false : undefined
         });
     }
@@ -352,9 +365,7 @@ export class DatasetView implements rdfjs.DatasetCore<rdfjs.Quad>, IndexedGraph 
                 }
             }
         } else {
-            for (const graph of this._scope) {
-                yield* this._store.matchQuads(this._s, this._p, this._o, graph);
-            }
+            yield* this._store.readGraphs(this._scope, this._s, this._p, this._o);
         }
     }
 }

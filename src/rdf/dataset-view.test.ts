@@ -4,6 +4,7 @@ import { RdfDataFactory } from "./rdf-data-factory";
 import { createStoreFromFile } from "./tests/helpers";
 import { OwlReasoner } from "./reasoners/owl-reasoner";
 import { DatasetView } from "./dataset-view";
+import { GraphScope } from "./graph-scope";
 import { Store } from "./store";
 
 describe("DatasetView", () => {
@@ -144,6 +145,16 @@ describe("DatasetView", () => {
 
         expect(outOfScope.size).toEqual(0);
         expect(Array.from(outOfScope).length).toEqual(0);
+    });
+
+    it('reads a prepared scope as it is, a graph listed twice twice', () => {
+        const store = createStore();
+        const [graph1, graph2] = [g1, g2].map(graph => RdfDataFactory.namedNode(graph));
+        const view = new DatasetView(store, { scope: new GraphScope([graph2, graph1, graph2, graph1]), graphUris: [g1] });
+
+        expect(Array.from(view).map(quad => quad.object.value)).toEqual(['3', '1', '2', '3', '1', '2']);
+        expect(view.size).toEqual(6);
+        expect(Array.from(view.match(RdfDataFactory.namedNode("http://example.org/a"))).map(quad => quad.object.value)).toEqual(['1', '2', '1', '2']);
     });
 
     it('supports matching quads in the default graph', () => {

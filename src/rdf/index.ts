@@ -3,6 +3,7 @@ export * from "./class-repository";
 export * from "./data-factory";
 export * from "./dataset-view";
 export * from "./graph-change";
+export * from "./graph-scope";
 export * from "./indexed-graph";
 export * from "./individual-repository";
 export * from "./property-path-evaluator";
