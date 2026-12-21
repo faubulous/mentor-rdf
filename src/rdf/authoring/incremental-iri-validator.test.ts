@@ -6,6 +6,7 @@ import { IncrementalIriValidator } from "./incremental-iri-validator";
 import { IriShape } from "./iri-shape";
 import { IriValidationResult } from "./iri-validation-result";
 import { IriValidator } from "./iri-validator";
+import { ValueShape } from "./value-shape";
 import { describeResult, DOCUMENT_PREFIXES, parseTurtle, PLANT_NAMESPACE, readShapes, SHAPE_PREFIXES } from "./tests/helpers";
 
 const SHAPES = readShapes(`${SHAPE_PREFIXES}
@@ -190,6 +191,76 @@ describe("IncrementalIriValidator", () => {
 
         expect(document.validator.validate()).toEqual([]);
         expect(document.edit(':Pump a owl:Class ; rdfs:label "Water pump" .')).toEqual(["NonconformingIri :Pump :WaterPump sh:Warning"]);
+    });
+
+    it("applies the type rule with the class hierarchy, as a full validation does", () => {
+        const shapes = readShapes(`${SHAPE_PREFIXES}
+:EquipmentShape a sh:NodeShape ; sh:targetClass <${PLANT_NAMESPACE}Equipment> ;
+    mint:iri [ mint:localPart "{rdf:type}_{rdfs:label|pascal}" ] .
+`).shapes;
+        const options = { getSuperClasses: (classIri: string) => classIri === `${PLANT_NAMESPACE}Pump` ? [`${PLANT_NAMESPACE}Equipment`] : [] };
+        const parsed = parseTurtle(DOCUMENT_PREFIXES + ':Pump_Main a owl:NamedIndividual, :Pump, :Equipment ; rdfs:label "main" .\n:Spare a :Pump ; rdfs:label "spare" .');
+        const results = summarize(new IncrementalIriValidator(shapes, options, parsed.quads, parsed.prefixes).validate());
+
+        expect(results).toEqual(["NonconformingIri :Spare :Pump_Spare sh:Warning"]);
+        expect(results).toEqual(summarize(new IriValidator(shapes, options).validate(parsed)));
+    });
+
+    it("validates values again when a source they read changes, as a full validation does", () => {
+        const shapes = readShapes(`${SHAPE_PREFIXES}
+:ConceptShape a sh:NodeShape ; sh:targetClass skos:Concept ;
+    sh:property [ sh:path skos:notation ; mint:value [ mint:lexicalForm "{skos:inScheme/skos:notation}-{$this|digits}" ; mint:unique true ] ] .
+`).shapes;
+        const texts = [
+            ':Plant skos:notation "P" .\n:C1 a skos:Concept ; skos:inScheme :Plant ; skos:notation "P-1" .\n:C2 a skos:Concept ; skos:inScheme :Plant .',
+            ':Plant skos:notation "Q" .\n:C1 a skos:Concept ; skos:inScheme :Plant ; skos:notation "P-1" .\n:C2 a skos:Concept ; skos:inScheme :Plant .',
+            ':Plant skos:notation "Q" .\n:C1 a skos:Concept ; skos:inScheme :Plant ; skos:notation "Q-1" .\n:C2 a skos:Concept ; skos:inScheme :Plant ; skos:notation "Q-1" .',
+            ':Plant skos:notation "Q" .\n:C1 a skos:Concept ; skos:inScheme :Plant ; skos:notation "Q-1" .\n:C2 a skos:Concept ; skos:inScheme :Plant ; skos:notation "Q-2" .',
+            ':Plant skos:notation "Q" .\n:C1 skos:inScheme :Plant ; skos:notation "Q-1" .'
+        ];
+        const expected = [
+            ['PendingValue :C2 "P-2" sh:Warning'],
+            ['NonconformingValue :C1 "Q-1" sh:Warning', 'PendingValue :C2 "Q-2" sh:Warning'],
+            ['NonconformingValue :C2 "Q-2" sh:Warning', 'ValueCollision :C1 - sh:Violation'],
+            [],
+            []
+        ];
+        const parsed = parseTurtle(DOCUMENT_PREFIXES + texts[0]);
+        const validator = new IncrementalIriValidator(shapes, NO_SUPER_CLASSES, parsed.quads, parsed.prefixes);
+        let quads = parsed.quads;
+
+        expect(summarize(validator.validate())).toEqual(expected[0]);
+
+        for (const [index, text] of texts.entries()) {
+            const next = parseTurtle(DOCUMENT_PREFIXES + text);
+
+            validator.update(diff(quads, next.quads));
+            quads = next.quads;
+
+            const results = summarize(validator.validate());
+
+            expect(results, text).toEqual(expected[index]);
+            expect(results, text).toEqual(summarize(new IriValidator(shapes, NO_SUPER_CLASSES).validate(next)));
+        }
+    });
+
+    it("evaluates the value templates of the resources an edit does not touch only once", () => {
+        const shapes = readShapes(`${SHAPE_PREFIXES}
+:ConceptShape a sh:NodeShape ; sh:targetClass skos:Concept ;
+    sh:property [ sh:path skos:notation ; mint:value [ mint:lexicalForm "{skos:prefLabel|upper}" ] ] .
+`).shapes;
+        const before = parseTurtle(DOCUMENT_PREFIXES + ':C1 a skos:Concept ; skos:prefLabel "a" .\n:C2 a skos:Concept ; skos:prefLabel "b" .');
+        const after = parseTurtle(DOCUMENT_PREFIXES + ':C1 a skos:Concept ; skos:prefLabel "a" .\n:C2 a skos:Concept ; skos:prefLabel "c" .');
+        const validator = new IncrementalIriValidator(shapes, NO_SUPER_CLASSES, before.quads, before.prefixes);
+
+        validator.validate();
+
+        const validate = vi.spyOn(ValueShape.prototype, "validate");
+
+        validator.update(diff(before.quads, after.quads));
+        validator.validate();
+
+        expect(validate.mock.calls.map(call => call[0].value)).toEqual([`${PLANT_NAMESPACE}C2`]);
     });
 
     it("gives the results of a full validation over a series of edits", () => {

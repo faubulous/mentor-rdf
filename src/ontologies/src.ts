@@ -1868,7 +1868,7 @@ mint:iri a owl:ObjectProperty , rdf:Property ;
 
 mint:localPart a owl:DatatypeProperty , rdf:Property ;
 	rdfs:label "local part"@en ;
-	rdfs:comment "Template for the local part of the IRI: literal text with slots in braces. A slot reads values along a property path from the named resource, e.g. {rdfs:label|pascal} or {^sh:property}, or is one of {counter|6}, {uuid} and {ulid}. Transforms follow the path after '|': pascal, camel, snake, kebab, lower, upper, ascii, iri, namespace."@en ;
+	rdfs:comment "Template for the local part of the IRI: literal text with slots in braces. A slot reads values along a property path from the named resource, e.g. {rdfs:label|pascal} or {^sh:property}, or is one of {counter|6}, {uuid} and {ulid}. Transforms follow the path after '|': pascal, camel, snake, kebab, lower, upper, ascii, digits, iri, namespace. A slot whose path starts with rdf:type reads the most specific type under the targets of the node shape."@en ;
 	rdfs:domain mint:IriShape ;
 	rdfs:range xsd:string ;
 	rdfs:isDefinedBy <https://w3id.org/mentor-vscode/mint> .
@@ -1882,8 +1882,34 @@ mint:namespace a rdf:Property ;
 mint:language a owl:DatatypeProperty , rdf:Property ;
 	rdfs:label "language"@en ;
 	rdfs:comment "The language of the literals a slot reads when it names none. Defaults to \\"en\\"."@en ;
-	rdfs:domain mint:IriShape ;
+	rdfs:domain [ a owl:Class ; owl:unionOf ( mint:IriShape mint:ValueShape ) ] ;
 	rdfs:range xsd:string ;
+	rdfs:isDefinedBy <https://w3id.org/mentor-vscode/mint> .
+
+mint:ValueShape a owl:Class , rdfs:Class ;
+	rdfs:label "value shape"@en ;
+	rdfs:comment "How the value of the path of a property shape is made from a template: a literal typed by the sh:datatype of the property shape, or an IRI when it has sh:nodeKind sh:IRI. The path must be a single property."@en ;
+	rdfs:isDefinedBy <https://w3id.org/mentor-vscode/mint> .
+
+mint:value a owl:ObjectProperty , rdf:Property ;
+	rdfs:label "value"@en ;
+	rdfs:comment "Links a property shape to the value shape its value is made by. At most one per property shape."@en ;
+	rdfs:domain sh:PropertyShape ;
+	rdfs:range mint:ValueShape ;
+	rdfs:isDefinedBy <https://w3id.org/mentor-vscode/mint> .
+
+mint:lexicalForm a owl:DatatypeProperty , rdf:Property ;
+	rdfs:label "lexical form"@en ;
+	rdfs:comment "Template for the value: the slots and transforms of mint:localPart, and {$this} for the resource itself, e.g. \\"BFO:{$this|digits}\\"."@en ;
+	rdfs:domain mint:ValueShape ;
+	rdfs:range xsd:string ;
+	rdfs:isDefinedBy <https://w3id.org/mentor-vscode/mint> .
+
+mint:unique a owl:DatatypeProperty , rdf:Property ;
+	rdfs:label "unique"@en ;
+	rdfs:comment "Whether no two resources may have the same value. Defaults to false; true for a template with {counter}, {uuid} or {ulid}."@en ;
+	rdfs:domain mint:ValueShape ;
+	rdfs:range xsd:boolean ;
 	rdfs:isDefinedBy <https://w3id.org/mentor-vscode/mint> .
 `;
 

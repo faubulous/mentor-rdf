@@ -29,4 +29,11 @@ export interface IriTemplateContext {
      * The base IRI of the document, if it declares one.
      */
     readonly base?: string;
+
+    /**
+     * Applies the type rule to the types of the resource, for a slot whose path starts with
+     * `rdf:type`: gives the one type to read, or several when the choice is ambiguous. Without it,
+     * such a slot reads every type.
+     */
+    readonly selectTypes?: (types: readonly rdfjs.Term[]) => readonly rdfjs.Term[];
 }

@@ -48,6 +48,18 @@ describe("IriTemplate", () => {
             expect(template.parts[1]).toMatchObject({ source: 'rdfs:label@de', language: 'de', transforms: ['pascal', 'ascii'] });
             expect(template.parts[3]).toEqual({ kind: 'counter', width: 4 });
             expect(template.isGenerative).toBe(true);
+            expect(template.readsThis).toBe(false);
+        });
+
+        it('reads the resource itself in a value template', () => {
+            const template = parse('BFO:{$this|digits}', 'value');
+
+            expect(template.parts[1]).toEqual({ kind: 'this', transforms: ['digits'] });
+            expect(template.readsThis).toBe(true);
+        });
+
+        it('tells the predicates it reads on the resource itself', () => {
+            expect(parse('{rdfs:label}-{^sh:property/sh:path}-{skos:inScheme/rdfs:label}-{rdfs:label@de}').getSubjectPredicates()).toEqual([PREFIXES.rdfs + 'label', PREFIXES.skos + 'inScheme']);
         });
 
         it('refuses malformed templates', () => {
@@ -62,6 +74,11 @@ describe("IriTemplate", () => {
                 ['{uuid|pascal}', 'localPart', 'takes no options'],
                 ['{prefix:}{counter}', 'namespace', 'takes no {counter}'],
                 ['{base}x', 'localPart', 'only allowed in a namespace'],
+                ['{prefix:}x', 'value', 'only allowed in a namespace'],
+                ['{$this}', 'localPart', 'only allowed in the template of a value'],
+                ['{$this}/', 'namespace', 'only allowed in the template of a value'],
+                ['{$this|title}', 'value', 'not a transform'],
+                ['{$this|digits|iri}', 'value', 'must come first'],
                 ['{}', 'localPart', 'empty'],
                 ['', 'localPart', 'empty']
             ];
@@ -96,6 +113,16 @@ describe("IriTemplate", () => {
 
         it('is ambiguous with several values even when their texts are equal after the transforms', () => {
             expect(parse('{rdfs:label|pascal}').evaluate(getContext('Same'))).toEqual({ kind: 'ambiguous', slot: 'rdfs:label', values: ['same', 'Same'] });
+        });
+
+        it('reads the local name, IRI or namespace of the resource itself', () => {
+            const context = { ...getContext('C000041'), subject: namedNode('http://purl.obolibrary.org/obo/BFO_0000025') };
+
+            expect(parse('BFO:{$this|digits}', 'value').evaluate(context)).toEqual({ kind: 'text', text: 'BFO:0000025' });
+            expect(parse('{$this}', 'value').evaluate(context)).toEqual({ kind: 'text', text: 'BFO_0000025' });
+            expect(parse('{$this|iri}', 'value').evaluate(context)).toEqual({ kind: 'text', text: 'http://purl.obolibrary.org/obo/BFO_0000025' });
+            expect(parse('{$this|namespace}', 'value').evaluate(context)).toEqual({ kind: 'text', text: 'http://purl.obolibrary.org/obo/' });
+            expect(parse('{$this|digits}', 'value').evaluate(getContext('Pump'))).toEqual({ kind: 'pending', slot: '$this' });
         });
 
         it('fills namespace slots from the document', () => {

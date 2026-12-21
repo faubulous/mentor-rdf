@@ -8,21 +8,23 @@ import { IriStatus } from "./iri-status";
 import { IriValidationOptions } from "./iri-validation-options";
 import { IriValidationResult } from "./iri-validation-result";
 import { IriValidator } from "./iri-validator";
+import { ValueShape } from "./value-shape";
+import { ValueStatus } from "./value-status";
 
 /**
- * The validation of the IRI of one focus node: the shape it was validated against, its status, and
- * the terms whose statements the status was read from.
+ * The validation of the IRI of one focus node, or of one of its values: the shape it was validated
+ * against, its status, and the terms whose statements the status was read from.
  */
 interface FocusNodeValidation {
     /**
      * The shape the focus node was validated against.
      */
-    readonly shape: IriShape;
+    readonly shape: IriShape | ValueShape;
 
     /**
-     * The status of its IRI.
+     * The status of its IRI or value.
      */
-    readonly status: IriStatus;
+    readonly status: IriStatus | ValueStatus;
 
     /**
      * The keys of the other terms whose statements the status was read from, see
@@ -32,9 +34,9 @@ interface FocusNodeValidation {
 }
 
 /**
- * Validates the IRIs of one document as it is edited. It holds an index of the document and the
- * validation of each focus node, and after an edit evaluates the templates again only for the
- * focus nodes whose status read a statement the edit changed. The shapes are matched to every
+ * Validates the IRIs and generated values of one document as it is edited. It holds an index of the
+ * document and the validations of each focus node, and after an edit evaluates the templates again
+ * only for the focus nodes whose status read a statement the edit changed. The shapes are matched to every
  * resource on each validation, so that a change of the class hierarchy, wherever it is stated, is
  * never missed.
  */
@@ -56,14 +58,16 @@ export class IncrementalIriValidator {
     private readonly _predicates: ReadonlySet<string>;
 
     /**
-     * The validations of the last call of {@link validate}, by the IRI of their focus node.
+     * The validations of the last call of {@link validate}, by their key: the IRI of the focus node
+     * for its IRI, followed by the path for a value.
      */
-    private _validationsByFocusNode = new Map<string, FocusNodeValidation>();
+    private _validationsByKey = new Map<string, FocusNodeValidation>();
 
     /**
-     * The IRIs of the focus nodes whose status read the statements of a term, by the key of the term.
+     * The keys of the validations whose status read the statements of a term, by the key of the
+     * term.
      */
-    private readonly _dependentFocusNodes = new Map<string, Set<string>>();
+    private readonly _dependentValidations = new Map<string, Set<string>>();
 
     /**
      * The keys of the terms whose statements changed since the last validation.
@@ -106,17 +110,27 @@ export class IncrementalIriValidator {
      * @returns The results, as {@link IriValidator.validate} gives them.
      */
     validate(): IriValidationResult[] {
-        const previousValidations = this._validationsByFocusNode;
-        const staleFocusNodes = this._getStaleFocusNodes();
+        const previousValidations = this._validationsByKey;
+        const stale = this._getStaleValidations();
 
-        this._validationsByFocusNode = new Map();
+        this._validationsByKey = new Map();
 
-        const results = this._validator.validate(this.context, (subject, shape) => this._getStatus(subject, shape, previousValidations.get(subject.value), staleFocusNodes.has(subject.value)));
+        const getStatus = <TStatus extends IriStatus | ValueStatus>(subject: rdfjs.NamedNode, key: string, shape: IriShape | ValueShape, validate: () => TStatus) => {
+            const isStale = stale.has(subject.value) || stale.has(key);
 
-        // The focus nodes that are no longer named by a shape.
-        for (const [iri, validation] of previousValidations) {
-            if (!this._validationsByFocusNode.has(iri)) {
-                this._removeDependencies(iri, validation);
+            return this._getStatus(subject, key, shape, previousValidations.get(key), isStale, validate);
+        };
+
+        const results = this._validator.validate(
+            this.context,
+            (subject, shape, shapeContext) => getStatus(subject, subject.value, shape, () => shape.validate(subject, shapeContext)),
+            (subject, shape, shapeContext) => getStatus(subject, `${subject.value} ${shape.path}`, shape, () => shape.validate(subject, shapeContext))
+        );
+
+        // The validations of focus nodes that are no longer named or given a value by a shape.
+        for (const [key, validation] of previousValidations) {
+            if (!this._validationsByKey.has(key)) {
+                this._removeDependencies(key, validation);
             }
         }
 
@@ -126,54 +140,57 @@ export class IncrementalIriValidator {
     }
 
     /**
-     * Get the status of the IRI of a focus node: that of its previous validation if it was
-     * validated against the same shape and nothing it read has changed, otherwise a new one.
+     * Get the status of the IRI or a value of a focus node: that of its previous validation if it
+     * was validated against the same shape and nothing it read has changed, otherwise a new one.
      * @param subject The focus node.
-     * @param shape The shape that names it.
-     * @param previous The previous validation of the focus node, if any.
+     * @param key The key of the validation.
+     * @param shape The shape that names it or makes the value.
+     * @param previous The previous validation, if any.
      * @param isStale Whether a statement the previous validation read has changed.
+     * @param validate Validates the IRI or value against the shape.
      * @returns The status.
      */
-    private _getStatus(subject: rdfjs.NamedNode, shape: IriShape, previous: FocusNodeValidation | undefined, isStale: boolean): IriStatus {
+    private _getStatus<TStatus extends IriStatus | ValueStatus>(subject: rdfjs.NamedNode, key: string, shape: IriShape | ValueShape, previous: FocusNodeValidation | undefined, isStale: boolean, validate: () => TStatus): TStatus {
         if (previous?.shape === shape && !isStale) {
-            this._validationsByFocusNode.set(subject.value, previous);
+            this._validationsByKey.set(key, previous);
 
-            return previous.status;
+            return previous.status as TStatus;
         }
 
         if (previous) {
-            this._removeDependencies(subject.value, previous);
+            this._removeDependencies(key, previous);
         }
 
-        const { result: status, reads: dependencyKeys } = this.context.graph.recordReads(() => shape.validate(subject, this.context), subject.value);
+        const { result: status, reads: dependencyKeys } = this.context.graph.recordReads(validate, subject.value);
 
-        for (const key of dependencyKeys) {
-            let dependents = this._dependentFocusNodes.get(key);
+        for (const dependencyKey of dependencyKeys) {
+            let dependents = this._dependentValidations.get(dependencyKey);
 
             if (!dependents) {
                 dependents = new Set();
-                this._dependentFocusNodes.set(key, dependents);
+                this._dependentValidations.set(dependencyKey, dependents);
             }
 
-            dependents.add(subject.value);
+            dependents.add(key);
         }
 
-        this._validationsByFocusNode.set(subject.value, { shape, status, dependencyKeys });
+        this._validationsByKey.set(key, { shape, status, dependencyKeys });
 
         return status;
     }
 
     /**
-     * Get the focus nodes whose previous status may have changed: those whose statements changed
-     * and those whose status read the statements of a changed term.
-     * @returns The IRIs of the focus nodes.
+     * Get the validations whose previous status may have changed: the keys of the terms whose
+     * statements changed, which stand for the validations of those focus nodes, and the keys of the
+     * validations that read the statements of a changed term.
+     * @returns The keys.
      */
-    private _getStaleFocusNodes(): Set<string> {
+    private _getStaleValidations(): Set<string> {
         const stale = new Set<string>();
 
         for (const key of this._changedKeys) {
             stale.add(key);
-            this._dependentFocusNodes.get(key)?.forEach(dependent => stale.add(dependent));
+            this._dependentValidations.get(key)?.forEach(dependent => stale.add(dependent));
         }
 
         return stale;
@@ -181,17 +198,17 @@ export class IncrementalIriValidator {
 
     /**
      * Remove a validation that is no longer current from the dependencies.
-     * @param iri The IRI of its focus node.
+     * @param key The key of the validation.
      * @param validation The validation.
      */
-    private _removeDependencies(iri: string, validation: FocusNodeValidation): void {
-        for (const key of validation.dependencyKeys) {
-            const dependents = this._dependentFocusNodes.get(key);
+    private _removeDependencies(key: string, validation: FocusNodeValidation): void {
+        for (const dependencyKey of validation.dependencyKeys) {
+            const dependents = this._dependentValidations.get(dependencyKey);
 
-            dependents?.delete(iri);
+            dependents?.delete(key);
 
             if (dependents?.size === 0) {
-                this._dependentFocusNodes.delete(key);
+                this._dependentValidations.delete(dependencyKey);
             }
         }
     }

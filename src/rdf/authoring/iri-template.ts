@@ -1,4 +1,5 @@
 import * as rdfjs from "@rdfjs/types";
+import { RDF } from "../../ontologies";
 import { PropertyPathEvaluator } from "../property-path-evaluator";
 import { escapeRegExp } from "../utils";
 import { IriTemplateContext } from "./iri-template-context";
@@ -41,8 +42,9 @@ const UUID_PATTERN = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
 const ULID_PATTERN = '[0-9A-HJKMNP-TV-Z]{26}';
 
 /**
- * The template of the local part or the namespace of an IRI: literal text with slots in braces,
- * e.g. `{rdfs:label|pascal}`, `C{counter|6}` or `{prefix:}{skos:inScheme}/`.
+ * The template of the local part or the namespace of an IRI, or of the value of a property: literal
+ * text with slots in braces, e.g. `{rdfs:label|pascal}`, `C{counter|6}`, `{prefix:}{skos:inScheme}/`
+ * or `BFO:{$this|digits}`.
  */
 export class IriTemplate {
     /**
@@ -67,6 +69,12 @@ export class IriTemplate {
     readonly isGenerative: boolean;
 
     /**
+     * Indicate whether the template reads the resource itself, by a `{$this}` slot, so that its text
+     * can only be given once the resource has its IRI.
+     */
+    readonly readsThis: boolean;
+
+    /**
      * Create a template from its parts.
      * @param source The text the template was parsed from.
      * @param kind What the template makes.
@@ -77,6 +85,7 @@ export class IriTemplate {
         this.kind = kind;
         this.parts = parts;
         this.isGenerative = parts.some(part => part.kind === 'counter' || part.kind === 'uuid' || part.kind === 'ulid');
+        this.readsThis = parts.some(part => part.kind === 'this');
     }
 
     /**
@@ -253,6 +262,23 @@ export class IriTemplate {
     }
 
     /**
+     * Get the predicates the template reads on the resource itself: the first step of each path that
+     * goes forward from it.
+     * @returns The IRIs of the predicates, each once.
+     */
+    getSubjectPredicates(): string[] {
+        const predicates = new Set<string>();
+
+        for (const part of this.parts) {
+            if (part.kind === 'path' && !part.path.steps[0].inverse) {
+                predicates.add(part.path.steps[0].predicate);
+            }
+        }
+
+        return [...predicates];
+    }
+
+    /**
      * Get the highest number a counter has given among IRIs, plus one.
      * @param iris The existing IRIs.
      * @param pattern The pattern of the counter, whose first group is the number.
@@ -315,6 +341,8 @@ export class IriTemplate {
                 return context.base ?? { kind: 'pending', slot: 'base' };
             case 'path':
                 return IriTemplate._getPathText(part, context);
+            case 'this':
+                return IriTemplateTransforms.apply(context.subject, part.transforms) ?? { kind: 'pending', slot: '$this' };
             default:
                 return '';
         }
@@ -330,7 +358,13 @@ export class IriTemplate {
      * @returns The text, or why the slot has none.
      */
     private static _getPathText(part: Extract<IriTemplatePart, { kind: 'path' }>, context: IriTemplateContext): string | IriTemplateFailureReason {
-        const values = part.path.evaluate(context.subject, context.graph);
+        const reached = IriTemplate._getPathValues(part, context);
+
+        if (reached.kind !== 'values') {
+            return reached;
+        }
+
+        const values = reached.values;
         let text = IriTemplate._getValueText(values, part.transforms, part.language ?? context.language);
 
         if (text === undefined && part.language === undefined) {
@@ -349,6 +383,32 @@ export class IriTemplate {
     }
 
     /**
+     * Follow the path of a slot. A path that starts with `rdf:type` reads the type the type rule
+     * chooses, and follows the rest of the path from it; several equally specific types make the
+     * slot ambiguous.
+     * @param part The slot.
+     * @param context What the template is evaluated against.
+     * @returns The terms at the end of the path, or why the type is ambiguous.
+     */
+    private static _getPathValues(part: Extract<IriTemplatePart, { kind: 'path' }>, context: IriTemplateContext): { readonly kind: 'values'; readonly values: readonly rdfjs.Term[] } | IriTemplateFailureReason {
+        if (!part.readsType || !context.selectTypes) {
+            return { kind: 'values', values: part.path.evaluate(context.subject, context.graph) };
+        }
+
+        const types = context.selectTypes(context.graph.getObjects(context.subject, RDF.type));
+
+        if (types.length > 1) {
+            return { kind: 'ambiguous', slot: part.source, values: types.map(type => IriTemplateTransforms.getText(type)) };
+        }
+
+        if (types.length === 0 || !part.pathAfterType) {
+            return { kind: 'values', values: types };
+        }
+
+        return { kind: 'values', values: part.pathAfterType.evaluate(types[0], context.graph) };
+    }
+
+    /**
      * Get the text of the one value a slot keeps, in one pass and without an array for the common
      * case of a single value. Several values make the slot ambiguous, even when their texts are
      * equal after the transforms.
@@ -356,8 +416,8 @@ export class IriTemplate {
      * @param transforms The transforms of the slot.
      * @param language Keep the literals in this language; `undefined` keeps the literals without a
      * language and the IRIs.
-     * @returns `undefined` for no value, the transformed text of one value, or the untransformed
-     * texts of several values.
+     * @returns `undefined` for no value or a value the transforms give no text for, the
+     * transformed text of one value, or the untransformed texts of several values.
      */
     private static _getValueText(values: readonly rdfjs.Term[], transforms: readonly string[], language: string | undefined): string | string[] | undefined {
         let kept: rdfjs.Term | undefined;
@@ -371,8 +431,8 @@ export class IriTemplate {
             if (kept === undefined) {
                 kept = value;
             } else {
-                several ??= [IriTemplateTransforms.apply(kept, [])];
-                several.push(IriTemplateTransforms.apply(value, []));
+                several ??= [IriTemplateTransforms.getText(kept)];
+                several.push(IriTemplateTransforms.getText(value));
             }
         }
 
@@ -453,6 +513,12 @@ export class IriTemplate {
             return { kind: head };
         }
 
+        if (head === '$this') {
+            IriTemplate._validateTransforms(options);
+
+            return { kind: 'this', transforms: options };
+        }
+
         if (head.startsWith('prefix:')) {
             IriTemplate._expectNoOptions(head, options);
 
@@ -493,6 +559,22 @@ export class IriTemplate {
             throw new IriTemplateSyntaxError('A slot is empty.');
         }
 
+        IriTemplate._validateTransforms(transforms);
+
+        const path = IriTemplate._parsePath(pathText, prefixes);
+        const readsType = !path.steps[0].inverse && path.steps[0].predicate === RDF.type;
+        const pathAfterType = readsType && path.steps.length > 1 ? new PropertyPathEvaluator(path.steps.slice(1)) : undefined;
+
+        return { kind: 'path', source: head, path, language: language?.[1], transforms, readsType, pathAfterType };
+    }
+
+    /**
+     * Make sure the transforms of a slot are known and in order.
+     * @param transforms The names of the transforms.
+     * @throws {IriTemplateSyntaxError} When a transform is unknown, or one that chooses the text of
+     * a value does not come first.
+     */
+    private static _validateTransforms(transforms: readonly string[]): void {
         for (const [index, name] of transforms.entries()) {
             if (!IriTemplateTransforms.isKnown(name)) {
                 throw new IriTemplateSyntaxError(`'${name}' is not a transform.`);
@@ -502,8 +584,6 @@ export class IriTemplate {
                 throw new IriTemplateSyntaxError(`The transform '${name}' must come first.`);
             }
         }
-
-        return { kind: 'path', source: head, path: IriTemplate._parsePath(pathText, prefixes), language: language?.[1], transforms };
     }
 
     /**
@@ -558,8 +638,12 @@ export class IriTemplate {
                 throw new IriTemplateSyntaxError(`A namespace takes no {${part.kind}}.`);
             }
 
-            if (kind === 'localPart' && (part.kind === 'prefix' || part.kind === 'base')) {
+            if (kind !== 'namespace' && (part.kind === 'prefix' || part.kind === 'base')) {
                 throw new IriTemplateSyntaxError(`{${part.kind === 'prefix' ? 'prefix:…' : 'base'}} is only allowed in a namespace.`);
+            }
+
+            if (kind !== 'value' && part.kind === 'this') {
+                throw new IriTemplateSyntaxError('{$this} is only allowed in the template of a value.');
             }
         }
     }

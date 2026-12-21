@@ -7,9 +7,9 @@ const { literal, namedNode } = RdfDataFactory;
  * Apply transforms to a literal.
  * @param text The lexical form of the literal.
  * @param transforms The names of the transforms.
- * @returns The transformed text.
+ * @returns The transformed text, or `undefined` when a transform gives none.
  */
-function transform(text: string, ...transforms: string[]): string {
+function transform(text: string, ...transforms: string[]): string | undefined {
     return IriTemplateTransforms.apply(literal(text), transforms);
 }
 
@@ -35,6 +35,13 @@ describe("IriTemplateTransforms", () => {
         expect(transform('Grüße', 'ascii')).toBe('Grusse');
         expect(transform('Æther Øl', 'ascii')).toBe('AEther Ol');
         expect(transform('水 pump', 'ascii')).toBe(' pump');
+    });
+
+    it('gives the last run of digits as written, and no text for a value without digits', () => {
+        expect(IriTemplateTransforms.apply(namedNode('http://purl.obolibrary.org/obo/BFO_0000025'), ['digits'])).toBe('0000025');
+        expect(transform('v2 release 10', 'digits')).toBe('10');
+        expect(transform('pump', 'digits')).toBeUndefined();
+        expect(transform('pump', 'digits', 'upper')).toBeUndefined();
     });
 
     it('applies transforms in order', () => {
