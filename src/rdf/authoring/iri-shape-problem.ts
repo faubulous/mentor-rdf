@@ -11,7 +11,7 @@ export interface IriShapeProblem {
 
     /**
      * The IRI or blank node label of the resource the problem is about: a node shape, an IRI shape
-     * or, for an unsupported version, its namespace.
+     * or, for a term of the minting vocabulary this version does not know, the term.
      */
     readonly focusNode: string;
 

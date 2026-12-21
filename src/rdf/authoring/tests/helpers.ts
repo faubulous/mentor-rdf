@@ -1,5 +1,5 @@
 import * as rdfjs from "@rdfjs/types";
-import { _OWL, _RDF, _RDFS, _SH, _SHX, _SKOS } from "../../../ontologies";
+import { _OWL, _RDF, _RDFS, _SH, _MINT, _SKOS } from "../../../ontologies";
 import { QuadIndex } from "../../quad-index";
 import { declarePrefixes, readTurtle } from "../../tests/helpers";
 import { IriShape } from "../iri-shape";
@@ -23,7 +23,7 @@ export const SHAPES_NAMESPACE = 'https://example.org/shapes#';
 /**
  * The namespace IRIs of the vocabularies the tests use, by prefix.
  */
-export const PREFIXES: Readonly<Record<string, string>> = { owl: _OWL, rdf: _RDF, rdfs: _RDFS, skos: _SKOS, sh: _SH, shx: _SHX };
+export const PREFIXES: Readonly<Record<string, string>> = { owl: _OWL, rdf: _RDF, rdfs: _RDFS, skos: _SKOS, sh: _SH, mint: _MINT };
 
 /**
  * The prefixes the shape graphs of the tests start with.

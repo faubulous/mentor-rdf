@@ -11,15 +11,15 @@ import { describeResult, DOCUMENT_PREFIXES, parseTurtle, PLANT_NAMESPACE, readSh
 const SHAPES = readShapes(`${SHAPE_PREFIXES}
 :ClassShape a sh:NodeShape ;
     sh:targetClass owl:Class ;
-    shx:iri [ a shx:IriShape ; shx:localPart "{rdfs:label|pascal}" ] .
+    mint:iri [ a mint:IriShape ; mint:localPart "{rdfs:label|pascal}" ] .
 
 :ConceptShape a sh:NodeShape ;
     sh:targetClass skos:Concept ;
-    shx:iri [ a shx:IriShape ; shx:localPart "{skos:prefLabel|kebab}" ] .
+    mint:iri [ a mint:IriShape ; mint:localPart "{skos:prefLabel|kebab}" ] .
 
 :PropertyShapeShape a sh:NodeShape ;
     sh:targetClass sh:PropertyShape ;
-    shx:iri [ a shx:IriShape ; shx:localPart "{^sh:property/sh:targetClass}-{sh:path|camel}" ] .
+    mint:iri [ a mint:IriShape ; mint:localPart "{^sh:property/sh:targetClass}-{sh:path|camel}" ] .
 `).shapes;
 
 const NO_SUPER_CLASSES = { getSuperClasses: () => [] };
