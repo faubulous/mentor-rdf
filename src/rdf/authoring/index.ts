@@ -23,6 +23,7 @@ export * from "./iri-validation-options";
 export * from "./iri-validation-result";
 export * from "./iri-validation-status-code";
 export * from "./iri-validator";
+export * from "./minting-counters";
 export * from "./target-class-index";
 export * from "./target-class-match";
 export * from "./value-generation-result";
