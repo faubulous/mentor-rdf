@@ -1,4 +1,5 @@
 export * from "./class-ancestry";
+export * from "./counter-allocator";
 export * from "./incremental-iri-validator";
 export * from "./iri-generation-result";
 export * from "./iri-shape";

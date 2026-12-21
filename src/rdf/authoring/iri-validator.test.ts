@@ -1,4 +1,3 @@
-import * as rdfjs from "@rdfjs/types";
 import { SKOS } from "../../ontologies";
 import { DatasetView } from "../dataset-view";
 import { Store } from "../store";
@@ -52,7 +51,20 @@ describe("IriValidator", () => {
         ]);
     });
 
-    it('reports the IRI a resource should have as a collision when it is taken', () => {
+    it('reports the IRI a resource should have as a collision when it is taken here or in the workspace graph', () => {
+        const workspaceGraph = parseTurtle(`${DOCUMENT_PREFIXES}:Valve a owl:Class .`).graph;
+
+        expect(validate(`
+:Pump a owl:Class ; rdfs:label "pump" .
+:Pump2 a owl:Class ; rdfs:label "pump" .
+:Valve2 a owl:Class ; rdfs:label "valve" .
+`, new IriValidator(SHAPES, { workspaceGraph }))).toEqual([
+            'IriCollision :Pump2 :Pump sh:Violation',
+            'IriCollision :Valve2 :Valve sh:Violation'
+        ]);
+    });
+
+    it('still asks the deprecated isDefinedElsewhere whether an IRI is taken', () => {
         expect(validate(`
 :Pump a owl:Class ; rdfs:label "pump" .
 :Pump2 a owl:Class ; rdfs:label "pump" .
@@ -88,6 +100,12 @@ skos:Concept a owl:Class ; rdfs:label "Concept" .
         const validator = new IriValidator(SHAPES, { getSuperClasses: classIri => classIri === `${PLANT_NAMESPACE}Term` ? [SKOS.Concept] : [] });
 
         expect(validate(':Term1 a :Term .', validator)).toEqual(['NonconformingIri :Term1 - sh:Warning']);
+    });
+
+    it('reads the class hierarchy from the workspace graph when it is given no other', () => {
+        const workspaceGraph = parseTurtle(`${DOCUMENT_PREFIXES}:Term rdfs:subClassOf skos:Concept .`).graph;
+
+        expect(validate(':Term1 a :Term .', new IriValidator(SHAPES, { workspaceGraph }))).toEqual(['NonconformingIri :Term1 - sh:Warning']);
     });
 
     it('reports resources that several shapes apply to equally', () => {
@@ -207,11 +225,14 @@ describe("IriValidator, value shapes", () => {
     /**
      * Create a validator for shapes, with the hierarchy of the plant classes.
      * @param shapes The shapes, after the prefixes of the shape graphs.
-     * @param options The values used elsewhere.
+     * @param workspaceGraph The statements of the workspace graph, after the prefixes of the documents.
      * @returns The validator.
      */
-    function createValidator(shapes: string, options: { isValueUsedElsewhere?: (predicate: string, value: rdfjs.Term) => boolean } = {}): IriValidator {
-        return new IriValidator(readShapes(SHAPE_PREFIXES + shapes).shapes, { ...options, getSuperClasses: classIri => superClasses[classIri] ?? [] });
+    function createValidator(shapes: string, workspaceGraph?: string): IriValidator {
+        return new IriValidator(readShapes(SHAPE_PREFIXES + shapes).shapes, {
+            getSuperClasses: classIri => superClasses[classIri] ?? [],
+            workspaceGraph: workspaceGraph !== undefined ? parseTurtle(DOCUMENT_PREFIXES + workspaceGraph).graph : undefined
+        });
     }
 
     const notation = createValidator(`
@@ -261,11 +282,11 @@ describe("IriValidator, value shapes", () => {
         expect(validate(':Pump a :Equipment ; rdfs:label "pump" .', validator)).toEqual(['InvalidIri :Pump - sh:Warning']);
     });
 
-    it('reports a unique value another resource has, here or elsewhere, as a collision of the resource that has or should get it', () => {
+    it('reports a unique value another resource has, here or in the workspace graph, as a collision of the resource that has or should get it', () => {
         const validator = createValidator(`
 :EquipmentShape a sh:NodeShape ; sh:targetClass <${PLANT_NAMESPACE}Equipment> ;
     sh:property [ sh:path skos:notation ; mint:value [ mint:lexicalForm "{rdfs:label|upper}" ; mint:unique true ] ] .
-`, { isValueUsedElsewhere: (_predicate, value) => value.value === 'VALVE' });
+`, ':OtherValve skos:notation "VALVE" .\n:Valve skos:notation "VALVE" .\n:Elsewhere rdfs:label "PIPE" .');
 
         expect(validate(`
 :Pump1 a :Equipment ; rdfs:label "pump" ; skos:notation "PUMP" .

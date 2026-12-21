@@ -1,5 +1,5 @@
 import * as rdfjs from "@rdfjs/types";
-import { SH } from "../../ontologies";
+import { RDFS, SH } from "../../ontologies";
 import { RdfDataFactory } from "../rdf-data-factory";
 import { ClassAncestry } from "./class-ancestry";
 import { IriShape } from "./iri-shape";
@@ -66,7 +66,7 @@ export class IriValidator {
             return [];
         }
 
-        const classAncestry = context.classAncestry ?? new ClassAncestry(this._options.getSuperClasses);
+        const classAncestry = context.classAncestry ?? new ClassAncestry(this._getSuperClassesFunction());
         const shapeContext: IriShapeContext = { ...context, classAncestry };
         const match = this._shapes.createMatcher(classAncestry);
         const matchValues = this._shapes.createValueMatcher(classAncestry);
@@ -231,8 +231,7 @@ export class IriValidator {
             return undefined;
         }
 
-        const isTaken = context.graph.getSubjects(valueShape.path, value).some(subject => !subject.equals(focusNode))
-            || (this._options.isValueUsedElsewhere?.(valueShape.path, value) ?? false);
+        const isTaken = [context.graph, this._options.workspaceGraph].some(graph => graph !== undefined && graph.getSubjects(valueShape.path, value).some(subject => !subject.equals(focusNode)));
 
         if (!isTaken) {
             return undefined;
@@ -244,13 +243,30 @@ export class IriValidator {
     }
 
     /**
-     * Indicate whether an IRI is described in the document or elsewhere.
+     * Indicate whether an IRI is described in the document or in the workspace graph.
      * @param iri The IRI.
      * @param context The graph of the document.
      * @returns `true` when a resource of that IRI exists.
      */
     private _isDefined(iri: string, context: IriShapeContext): boolean {
-        return context.graph.hasSubject(RdfDataFactory.namedNode(iri)) || (this._options.isDefinedElsewhere?.(iri) ?? false);
+        const subject = RdfDataFactory.namedNode(iri);
+
+        return context.graph.hasSubject(subject) || (this._options.workspaceGraph?.hasSubject(subject) ?? false) || (this._options.isDefinedElsewhere?.(iri) ?? false);
+    }
+
+    /**
+     * Get the function that gives the direct super classes of a class: that of the options, else
+     * one that reads the `rdfs:subClassOf` statements of the workspace graph.
+     * @returns The function, or `undefined` when there is no class hierarchy.
+     */
+    private _getSuperClassesFunction(): ((classIri: string) => Iterable<string>) | undefined {
+        const workspaceGraph = this._options.workspaceGraph;
+
+        if (this._options.getSuperClasses || !workspaceGraph) {
+            return this._options.getSuperClasses;
+        }
+
+        return classIri => workspaceGraph.getObjects(RdfDataFactory.namedNode(classIri), RDFS.subClassOf).filter(superClass => superClass.termType === 'NamedNode').map(superClass => superClass.value);
     }
 
     /**
