@@ -2,46 +2,63 @@ import { RDF } from "../../ontologies";
 import { ClassAncestry } from "./class-ancestry";
 import { IriShape } from "./iri-shape";
 import { IriShapeMatch } from "./iri-shape-match";
+import { IriTemplate } from "./iri-template";
+import { TargetClassIndex } from "./target-class-index";
+import { TargetClassMatch } from "./target-class-match";
+import { ValueShape } from "./value-shape";
 
 /**
- * The IRI shapes of the profiles that apply to a document, and which of them names a resource.
+ * The IRI and value shapes that apply to a document, and which of them names a resource or makes
+ * the value of one of its properties.
  */
 export class IriShapeSet {
     /**
-     * The shapes.
+     * The IRI shapes.
      */
     readonly shapes: readonly IriShape[];
 
     /**
+     * The value shapes.
+     */
+    readonly valueShapes: readonly ValueShape[];
+
+    /**
      * The IRIs of the predicates the shapes read: `rdf:type`, which tells the shape of a resource,
-     * and the predicate of every step of the paths in their templates. An index over the statements
-     * of a document with these predicates is enough to validate it.
+     * the predicate of every step of the paths in their templates, and the paths of the value
+     * shapes. An index over the statements of a document with these predicates is enough to
+     * validate it.
      */
     readonly predicates: ReadonlySet<string>;
 
     /**
-     * The shapes by the classes they target.
+     * The IRI shapes by the classes they target.
      */
-    private readonly _shapesByClass = new Map<string, IriShape[]>();
+    private readonly _iriShapeTargets: TargetClassIndex<IriShape>;
+
+    /**
+     * The value shapes by their path, and by the classes they target.
+     */
+    private readonly _valueShapeTargets = new Map<string, TargetClassIndex<ValueShape>>();
 
     /**
      * Create a set of shapes.
-     * @param shapes The shapes.
+     * @param shapes The IRI shapes.
+     * @param valueShapes The value shapes.
      */
-    constructor(shapes: readonly IriShape[]) {
+    constructor(shapes: readonly IriShape[], valueShapes: readonly ValueShape[] = []) {
         this.shapes = shapes;
-        this.predicates = IriShapeSet._getPredicates(shapes);
+        this.valueShapes = valueShapes;
+        this.predicates = IriShapeSet._getPredicates(shapes, valueShapes);
+        this._iriShapeTargets = new TargetClassIndex(shapes, shape => shape.targetClasses);
 
-        for (const shape of shapes) {
-            for (const targetClass of shape.targetClasses) {
-                const targeting = this._shapesByClass.get(targetClass);
+        const valueShapesByPath = new Map<string, ValueShape[]>();
 
-                if (targeting) {
-                    targeting.push(shape);
-                } else {
-                    this._shapesByClass.set(targetClass, [shape]);
-                }
-            }
+        for (const shape of valueShapes) {
+            valueShapesByPath.set(shape.path, [...valueShapesByPath.get(shape.path) ?? [], shape]);
+        }
+
+        for (const [path, pathShapes] of valueShapesByPath) {
+            this._valueShapeTargets.set(path, new TargetClassIndex(pathShapes, shape => shape.targetClasses));
         }
     }
 
@@ -49,24 +66,35 @@ export class IriShapeSet {
      * Indicate whether the set holds no shapes, so that nothing needs to be validated.
      */
     get isEmpty(): boolean {
-        return this.shapes.length === 0;
+        return this.shapes.length === 0 && this.valueShapes.length === 0;
     }
 
     /**
-     * Collect the predicates the templates of shapes read, see {@link predicates}.
-     * @param shapes The shapes.
+     * Collect the predicates the shapes read, see {@link predicates}.
+     * @param shapes The IRI shapes.
+     * @param valueShapes The value shapes.
      * @returns The IRIs of the predicates, `rdf:type` first.
      */
-    private static _getPredicates(shapes: readonly IriShape[]): ReadonlySet<string> {
+    private static _getPredicates(shapes: readonly IriShape[], valueShapes: readonly ValueShape[]): ReadonlySet<string> {
         const predicates = new Set<string>([RDF.type]);
+        const templates: IriTemplate[] = [];
 
         for (const shape of shapes) {
-            const templates = shape.namespace?.kind === 'template' ? [shape.localPart, shape.namespace.template] : [shape.localPart];
+            templates.push(shape.localPart);
 
-            for (const part of templates.flatMap(template => template.parts)) {
-                if (part.kind === 'path') {
-                    part.path.steps.forEach(step => predicates.add(step.predicate));
-                }
+            if (shape.namespace?.kind === 'template') {
+                templates.push(shape.namespace.template);
+            }
+        }
+
+        for (const shape of valueShapes) {
+            predicates.add(shape.path);
+            templates.push(shape.lexicalForm);
+        }
+
+        for (const part of templates.flatMap(template => template.parts)) {
+            if (part.kind === 'path') {
+                part.path.steps.forEach(step => predicates.add(step.predicate));
             }
         }
 
@@ -74,99 +102,41 @@ export class IriShapeSet {
     }
 
     /**
-     * Create a function that finds the shape naming a resource by its types. A shape applies when
-     * it targets one of the types or one of their super classes. Of those, the shapes with the most
-     * specific target classes win: a target class loses to each of its subclasses. Target classes
-     * that are not related, or that are equivalent through a cycle, are equally specific. The class
-     * hierarchy is read once per class for the life of the function, so create one per run over a
-     * document and class hierarchy.
+     * Create a function that finds the IRI shape naming a resource by its types; see
+     * {@link TargetClassIndex.createMatcher}. Create one per run over a document and class
+     * hierarchy.
      * @param classes The class hierarchy: its ancestry, or a function that gives the direct super
      * classes of a class.
      * @returns The function: the shape for the IRIs of the types of a resource, the shapes that
      * apply equally, or `undefined` when none does.
      */
     createMatcher(classes: ClassAncestry | ((classIri: string) => Iterable<string>)): (types: readonly string[]) => IriShapeMatch | undefined {
-        const ancestry = classes instanceof ClassAncestry ? classes : new ClassAncestry(classes);
-        const matchesByType = new Map<string, { targets: readonly string[]; match: IriShapeMatch | undefined }>();
+        return this._iriShapeTargets.createMatcher(classes instanceof ClassAncestry ? classes : new ClassAncestry(classes));
+    }
 
-        const matchType = (type: string) => {
-            let typeMatch = matchesByType.get(type);
-
-            if (!typeMatch) {
-                const targets = ancestry.getMostSpecific(this._getNearestTargets(type, ancestry));
-
-                typeMatch = { targets, match: this._getMatch(targets) };
-                matchesByType.set(type, typeMatch);
-            }
-
-            return typeMatch;
-        };
+    /**
+     * Create a function that finds the value shapes making the values of the properties of a
+     * resource by its types: per path, the shape whose node shape has the most specific target
+     * class. Create one per run over a document and class hierarchy.
+     * @param ancestry The class hierarchy.
+     * @returns The function: per path that a value shape applies to, the shape, or the shapes that
+     * apply equally.
+     */
+    createValueMatcher(ancestry: ClassAncestry): (types: readonly string[]) => TargetClassMatch<ValueShape>[] {
+        const matchers = [...this._valueShapeTargets.values()].map(targets => targets.createMatcher(ancestry));
 
         return types => {
-            if (types.length === 1) {
-                return matchType(types[0]).match;
+            const matches: TargetClassMatch<ValueShape>[] = [];
+
+            for (const match of matchers) {
+                const matched = match(types);
+
+                if (matched) {
+                    matches.push(matched);
+                }
             }
 
-            const targets = new Set(types.flatMap(type => matchType(type).targets));
-
-            return this._getMatch(ancestry.getMostSpecific([...targets]));
+            return matches;
         };
-    }
-
-    /**
-     * Find the target classes nearest to a class: the class itself or the super classes reached
-     * without passing another target class, since the classes above a target class are less
-     * specific than it. The target classes equivalent to those, through a cycle, are added.
-     * @param classIri The class.
-     * @param ancestry The class hierarchy.
-     * @returns The target classes, each once.
-     */
-    private _getNearestTargets(classIri: string, ancestry: ClassAncestry): string[] {
-        const visited = new Set<string>([classIri]);
-        const pending = [classIri];
-        const targets = new Set<string>();
-
-        while (pending.length > 0) {
-            const current = pending.pop()!;
-
-            if (this._shapesByClass.has(current)) {
-                targets.add(current);
-
-                continue;
-            }
-
-            for (const superClass of ancestry.getSuperClasses(current)) {
-                if (!visited.has(superClass)) {
-                    visited.add(superClass);
-                    pending.push(superClass);
-                }
-            }
-        }
-
-        for (const target of [...targets]) {
-            for (const ancestor of ancestry.getAncestors(target)) {
-                if (this._shapesByClass.has(ancestor) && ancestry.getAncestors(ancestor).has(target)) {
-                    targets.add(ancestor);
-                }
-            }
-        }
-
-        return [...targets];
-    }
-
-    /**
-     * Get the result of a match: the one shape that targets the classes, or the shapes that apply
-     * equally.
-     * @param targets The most specific target classes that apply to a resource.
-     * @returns The result, or `undefined` when no class is targeted.
-     */
-    private _getMatch(targets: readonly string[]): IriShapeMatch | undefined {
-        const shapes = [...new Set(targets.flatMap(target => this._shapesByClass.get(target) ?? []))];
-
-        if (shapes.length === 0) {
-            return undefined;
-        }
-
-        return shapes.length === 1 ? { kind: 'shape', shape: shapes[0] } : { kind: 'conflict', shapes };
     }
 }

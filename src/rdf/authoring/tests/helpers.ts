@@ -1,5 +1,5 @@
 import * as rdfjs from "@rdfjs/types";
-import { _OWL, _RDF, _RDFS, _SH, _MINT, _SKOS } from "../../../ontologies";
+import { _OWL, _RDF, _RDFS, _SH, _MINT, _SKOS, _XSD } from "../../../ontologies";
 import { QuadIndex } from "../../quad-index";
 import { declarePrefixes, readTurtle } from "../../tests/helpers";
 import { IriShape } from "../iri-shape";
@@ -23,7 +23,7 @@ export const SHAPES_NAMESPACE = 'https://example.org/shapes#';
 /**
  * The namespace IRIs of the vocabularies the tests use, by prefix.
  */
-export const PREFIXES: Readonly<Record<string, string>> = { owl: _OWL, rdf: _RDF, rdfs: _RDFS, skos: _SKOS, sh: _SH, mint: _MINT };
+export const PREFIXES: Readonly<Record<string, string>> = { owl: _OWL, rdf: _RDF, rdfs: _RDFS, skos: _SKOS, sh: _SH, mint: _MINT, xsd: _XSD };
 
 /**
  * The prefixes the shape graphs of the tests start with.
@@ -94,13 +94,14 @@ function createNamespace(namespace: { iri: string } | string | undefined): IriSh
 }
 
 /**
- * Describe a validation result in short: its code, focus node, expected IRI and severity, with the
- * test namespace written as `:` and SHACL as `sh:`.
+ * Describe a validation result in short: its code, focus node, expected IRI or value and severity,
+ * with the test namespace written as `:`, SHACL as `sh:` and an expected literal in quotes.
  * @param result The result.
- * @returns The description; `-` stands for a missing focus node or expected IRI.
+ * @returns The description; `-` stands for a missing focus node or expected IRI or value.
  */
 export function describeResult(result: IriValidationResult): string {
     const compact = (iri?: string) => iri?.replace(PLANT_NAMESPACE, ':') ?? '-';
+    const expectedValue = result.expectedValue?.termType === 'Literal' ? `"${result.expectedValue.value}"` : result.expectedValue?.value;
 
-    return `${result.code} ${compact(result.focusNode?.value)} ${compact(result.expected)} ${result.severity.replace(_SH, 'sh:')}`;
+    return `${result.code} ${compact(result.focusNode?.value)} ${compact(result.expected ?? expectedValue)} ${result.severity.replace(_SH, 'sh:')}`;
 }
