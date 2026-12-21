@@ -111,7 +111,7 @@ export class IncrementalIriValidator {
 
         this._validationsByFocusNode = new Map();
 
-        const results = this._validator.validate(this.context, (subject, shape) => this._getStatus(subject, shape, previousValidations.get(subject.value), staleFocusNodes.has(subject.value)));
+        const results = this._validator.validate(this.context, (subject, shape, shapeContext) => this._getStatus(subject, shape, shapeContext, previousValidations.get(subject.value), staleFocusNodes.has(subject.value)));
 
         // The focus nodes that are no longer named by a shape.
         for (const [iri, validation] of previousValidations) {
@@ -130,11 +130,12 @@ export class IncrementalIriValidator {
      * validated against the same shape and nothing it read has changed, otherwise a new one.
      * @param subject The focus node.
      * @param shape The shape that names it.
+     * @param shapeContext The document with the class hierarchy of this run.
      * @param previous The previous validation of the focus node, if any.
      * @param isStale Whether a statement the previous validation read has changed.
      * @returns The status.
      */
-    private _getStatus(subject: rdfjs.NamedNode, shape: IriShape, previous: FocusNodeValidation | undefined, isStale: boolean): IriStatus {
+    private _getStatus(subject: rdfjs.NamedNode, shape: IriShape, shapeContext: IriShapeContext, previous: FocusNodeValidation | undefined, isStale: boolean): IriStatus {
         if (previous?.shape === shape && !isStale) {
             this._validationsByFocusNode.set(subject.value, previous);
 
@@ -145,7 +146,7 @@ export class IncrementalIriValidator {
             this._removeDependencies(subject.value, previous);
         }
 
-        const { result: status, reads: dependencyKeys } = this.context.graph.recordReads(() => shape.validate(subject, this.context), subject.value);
+        const { result: status, reads: dependencyKeys } = this.context.graph.recordReads(() => shape.validate(subject, shapeContext), subject.value);
 
         for (const key of dependencyKeys) {
             let dependents = this._dependentFocusNodes.get(key);

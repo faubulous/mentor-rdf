@@ -1,5 +1,6 @@
 import * as rdfjs from "@rdfjs/types";
 import { SH } from "../../ontologies";
+import { ClassAncestry } from "./class-ancestry";
 import { IriGenerationResult } from "./iri-generation-result";
 import { IriShapeContext } from "./iri-shape-context";
 import { IriShapeFailureReason } from "./iri-shape-failure-reason";
@@ -54,6 +55,11 @@ export class IriShape {
     readonly targetClasses: readonly string[];
 
     /**
+     * The `sh:targetClass` values of each node shape, by node shape.
+     */
+    private readonly _targetClassesByNodeShape: ReadonlyMap<string, readonly string[]>;
+
+    /**
      * The namespace of the IRIs; without one, the document's empty prefix and then its base apply.
      */
     readonly namespace: IriShapeNamespace | undefined;
@@ -84,6 +90,10 @@ export class IriShape {
         id: string;
         nodeShapes: readonly string[];
         targetClasses: readonly string[];
+        /**
+         * The target classes of each node shape; by default every node shape has all of them.
+         */
+        targetClassesByNodeShape?: ReadonlyMap<string, readonly string[]>;
         namespace?: IriShapeNamespace;
         localPart: IriTemplate;
         language?: string;
@@ -95,6 +105,7 @@ export class IriShape {
         this.id = options.id;
         this.nodeShapes = options.nodeShapes;
         this.targetClasses = options.targetClasses;
+        this._targetClassesByNodeShape = options.targetClassesByNodeShape ?? new Map(options.nodeShapes.map(nodeShape => [nodeShape, options.targetClasses]));
         this.namespace = options.namespace;
         this.localPart = options.localPart;
         this.language = options.language ?? 'en';
@@ -231,13 +242,48 @@ export class IriShape {
     }
 
     /**
+     * Apply the type rule to the types of a resource this shape names: types outside the targets of
+     * the node shapes that named it are dropped, and of the rest the most specific are kept. The
+     * node shapes that named it are those with the most specific of this shape's target classes
+     * that the types fall under.
+     * @param types The types of the resource.
+     * @param ancestry The class hierarchy.
+     * @returns The one type to read, several when they are equally specific, or none.
+     */
+    selectTypes(types: readonly rdfjs.Term[], ancestry: ClassAncestry): rdfjs.Term[] {
+        const classes = types.filter(type => type.termType === 'NamedNode');
+        const reached = this.targetClasses.filter(target => classes.some(type => type.value === target || ancestry.getAncestors(type.value).has(target)));
+        const matched = new Set(ancestry.getMostSpecific(reached));
+        const allowed = new Set<string>();
+
+        for (const targets of this._targetClassesByNodeShape.values()) {
+            if (targets.some(target => matched.has(target))) {
+                targets.forEach(target => allowed.add(target));
+            }
+        }
+
+        const kept = classes.filter(type => ancestry.fallsUnder(type.value, allowed));
+        const mostSpecific = new Set(ancestry.getMostSpecific([...new Set(kept.map(type => type.value))]));
+
+        // Each most specific type once, as the resource first states it.
+        return kept.filter(type => mostSpecific.delete(type.value));
+    }
+
+    /**
      * Get what the templates of the shape are evaluated against for a resource.
      * @param subject The resource.
-     * @param context The graph, prefixes and base the resource is named in.
+     * @param context The graph, prefixes, base and class hierarchy the resource is named in.
      * @returns The template context.
      */
     private _getTemplateContext(subject: rdfjs.Term, context: IriShapeContext): IriTemplateContext {
-        return { subject, graph: context.graph, language: this.language, prefixes: context.prefixes, base: context.base };
+        return {
+            subject,
+            graph: context.graph,
+            language: this.language,
+            prefixes: context.prefixes,
+            base: context.base,
+            selectTypes: types => this.selectTypes(types, context.classAncestry ?? new ClassAncestry())
+        };
     }
 
     /**

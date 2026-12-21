@@ -170,7 +170,8 @@ export class IriShapeReader {
             return undefined;
         }
 
-        const targetClasses = nodeShapes.flatMap(nodeShape => IriShapeReader._getTargetClasses(graph, nodeShape));
+        const targetClassesByNodeShape = new Map(nodeShapes.map(nodeShape => [nodeShape.value, IriShapeReader._getTargetClasses(graph, nodeShape)]));
+        const targetClasses = [...targetClassesByNodeShape.values()].flat();
 
         if (targetClasses.length === 0) {
             problems.push({ code: 'InvalidIriShape', focusNode, message: 'The node shape names no resources: it has no sh:targetClass and is no class itself.' });
@@ -183,6 +184,7 @@ export class IriShapeReader {
                 id: iriShape.value,
                 nodeShapes: nodeShapes.map(nodeShape => nodeShape.value),
                 targetClasses: [...new Set(targetClasses)],
+                targetClassesByNodeShape,
                 namespace: IriShapeReader._getNamespace(namespaces[0], prefixes),
                 localPart: IriTemplate.parse(localParts[0].value, 'localPart', prefixes),
                 language: graph.getObjects(iriShape, MINT.language)[0]?.value

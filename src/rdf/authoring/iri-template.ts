@@ -1,4 +1,5 @@
 import * as rdfjs from "@rdfjs/types";
+import { RDF } from "../../ontologies";
 import { PropertyPathEvaluator } from "../property-path-evaluator";
 import { escapeRegExp } from "../utils";
 import { IriTemplateContext } from "./iri-template-context";
@@ -330,7 +331,13 @@ export class IriTemplate {
      * @returns The text, or why the slot has none.
      */
     private static _getPathText(part: Extract<IriTemplatePart, { kind: 'path' }>, context: IriTemplateContext): string | IriTemplateFailureReason {
-        const values = part.path.evaluate(context.subject, context.graph);
+        const reached = IriTemplate._getPathValues(part, context);
+
+        if (reached.kind !== 'values') {
+            return reached;
+        }
+
+        const values = reached.values;
         let text = IriTemplate._getValueText(values, part.transforms, part.language ?? context.language);
 
         if (text === undefined && part.language === undefined) {
@@ -349,6 +356,32 @@ export class IriTemplate {
     }
 
     /**
+     * Follow the path of a slot. A path that starts with `rdf:type` reads the type the type rule
+     * chooses, and follows the rest of the path from it; several equally specific types make the
+     * slot ambiguous.
+     * @param part The slot.
+     * @param context What the template is evaluated against.
+     * @returns The terms at the end of the path, or why the type is ambiguous.
+     */
+    private static _getPathValues(part: Extract<IriTemplatePart, { kind: 'path' }>, context: IriTemplateContext): { readonly kind: 'values'; readonly values: readonly rdfjs.Term[] } | IriTemplateFailureReason {
+        if (!part.readsType || !context.selectTypes) {
+            return { kind: 'values', values: part.path.evaluate(context.subject, context.graph) };
+        }
+
+        const types = context.selectTypes(context.graph.getObjects(context.subject, RDF.type));
+
+        if (types.length > 1) {
+            return { kind: 'ambiguous', slot: part.source, values: types.map(type => IriTemplateTransforms.getText(type)) };
+        }
+
+        if (types.length === 0 || !part.pathAfterType) {
+            return { kind: 'values', values: types };
+        }
+
+        return { kind: 'values', values: part.pathAfterType.evaluate(types[0], context.graph) };
+    }
+
+    /**
      * Get the text of the one value a slot keeps, in one pass and without an array for the common
      * case of a single value. Several values make the slot ambiguous, even when their texts are
      * equal after the transforms.
@@ -356,8 +389,8 @@ export class IriTemplate {
      * @param transforms The transforms of the slot.
      * @param language Keep the literals in this language; `undefined` keeps the literals without a
      * language and the IRIs.
-     * @returns `undefined` for no value, the transformed text of one value, or the untransformed
-     * texts of several values.
+     * @returns `undefined` for no value or a value the transforms give no text for, the
+     * transformed text of one value, or the untransformed texts of several values.
      */
     private static _getValueText(values: readonly rdfjs.Term[], transforms: readonly string[], language: string | undefined): string | string[] | undefined {
         let kept: rdfjs.Term | undefined;
@@ -371,8 +404,8 @@ export class IriTemplate {
             if (kept === undefined) {
                 kept = value;
             } else {
-                several ??= [IriTemplateTransforms.apply(kept, [])];
-                several.push(IriTemplateTransforms.apply(value, []));
+                several ??= [IriTemplateTransforms.getText(kept)];
+                several.push(IriTemplateTransforms.getText(value));
             }
         }
 
@@ -503,7 +536,11 @@ export class IriTemplate {
             }
         }
 
-        return { kind: 'path', source: head, path: IriTemplate._parsePath(pathText, prefixes), language: language?.[1], transforms };
+        const path = IriTemplate._parsePath(pathText, prefixes);
+        const readsType = !path.steps[0].inverse && path.steps[0].predicate === RDF.type;
+        const pathAfterType = readsType && path.steps.length > 1 ? new PropertyPathEvaluator(path.steps.slice(1)) : undefined;
+
+        return { kind: 'path', source: head, path, language: language?.[1], transforms, readsType, pathAfterType };
     }
 
     /**

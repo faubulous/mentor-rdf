@@ -1,4 +1,5 @@
 import { IndexedGraph } from "../indexed-graph";
+import { ClassAncestry } from "./class-ancestry";
 
 /**
  * What IRI shapes are evaluated against: the statements, prefixes and base of the document the
@@ -19,4 +20,10 @@ export interface IriShapeContext {
      * The base IRI the document declares, if any.
      */
     readonly base?: string;
+
+    /**
+     * The class hierarchy, which the type rule of `{rdf:type}` slots reads; without one, a type
+     * stands only for itself.
+     */
+    readonly classAncestry?: ClassAncestry;
 }

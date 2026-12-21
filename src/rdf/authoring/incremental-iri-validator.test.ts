@@ -192,6 +192,19 @@ describe("IncrementalIriValidator", () => {
         expect(document.edit(':Pump a owl:Class ; rdfs:label "Water pump" .')).toEqual(["NonconformingIri :Pump :WaterPump sh:Warning"]);
     });
 
+    it("applies the type rule with the class hierarchy, as a full validation does", () => {
+        const shapes = readShapes(`${SHAPE_PREFIXES}
+:EquipmentShape a sh:NodeShape ; sh:targetClass <${PLANT_NAMESPACE}Equipment> ;
+    mint:iri [ mint:localPart "{rdf:type}_{rdfs:label|pascal}" ] .
+`).shapes;
+        const options = { getSuperClasses: (classIri: string) => classIri === `${PLANT_NAMESPACE}Pump` ? [`${PLANT_NAMESPACE}Equipment`] : [] };
+        const parsed = parseTurtle(DOCUMENT_PREFIXES + ':Pump_Main a owl:NamedIndividual, :Pump, :Equipment ; rdfs:label "main" .\n:Spare a :Pump ; rdfs:label "spare" .');
+        const results = summarize(new IncrementalIriValidator(shapes, options, parsed.quads, parsed.prefixes).validate());
+
+        expect(results).toEqual(["NonconformingIri :Spare :Pump_Spare sh:Warning"]);
+        expect(results).toEqual(summarize(new IriValidator(shapes, options).validate(parsed)));
+    });
+
     it("gives the results of a full validation over a series of edits", () => {
         const texts = [
             ':Pump a owl:Class ; rdfs:label "Pump" .\n:valve a owl:Class ; rdfs:label "Valve" .',

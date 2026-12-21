@@ -1,4 +1,5 @@
 import { RDF } from "../../ontologies";
+import { ClassAncestry } from "./class-ancestry";
 import { IriShape } from "./iri-shape";
 import { IriShapeMatch } from "./iri-shape-match";
 
@@ -79,31 +80,20 @@ export class IriShapeSet {
      * that are not related, or that are equivalent through a cycle, are equally specific. The class
      * hierarchy is read once per class for the life of the function, so create one per run over a
      * document and class hierarchy.
-     * @param getSuperClasses Gives the direct super classes of a class.
+     * @param classes The class hierarchy: its ancestry, or a function that gives the direct super
+     * classes of a class.
      * @returns The function: the shape for the IRIs of the types of a resource, the shapes that
      * apply equally, or `undefined` when none does.
      */
-    createMatcher(getSuperClasses: (classIri: string) => Iterable<string>): (types: readonly string[]) => IriShapeMatch | undefined {
-        const ancestorsByTarget = new Map<string, ReadonlySet<string>>();
+    createMatcher(classes: ClassAncestry | ((classIri: string) => Iterable<string>)): (types: readonly string[]) => IriShapeMatch | undefined {
+        const ancestry = classes instanceof ClassAncestry ? classes : new ClassAncestry(classes);
         const matchesByType = new Map<string, { targets: readonly string[]; match: IriShapeMatch | undefined }>();
-
-        const getAncestors = (targetClass: string): ReadonlySet<string> => {
-            let ancestors = ancestorsByTarget.get(targetClass);
-
-            if (!ancestors) {
-                ancestors = IriShapeSet._getAncestors(targetClass, getSuperClasses);
-                ancestorsByTarget.set(targetClass, ancestors);
-            }
-
-            return ancestors;
-        };
 
         const matchType = (type: string) => {
             let typeMatch = matchesByType.get(type);
 
             if (!typeMatch) {
-                const reached = this._getNearestTargets(type, getSuperClasses, getAncestors);
-                const targets = IriShapeSet._getMostSpecific(reached, getAncestors);
+                const targets = ancestry.getMostSpecific(this._getNearestTargets(type, ancestry));
 
                 typeMatch = { targets, match: this._getMatch(targets) };
                 matchesByType.set(type, typeMatch);
@@ -119,7 +109,7 @@ export class IriShapeSet {
 
             const targets = new Set(types.flatMap(type => matchType(type).targets));
 
-            return this._getMatch(IriShapeSet._getMostSpecific([...targets], getAncestors));
+            return this._getMatch(ancestry.getMostSpecific([...targets]));
         };
     }
 
@@ -128,11 +118,10 @@ export class IriShapeSet {
      * without passing another target class, since the classes above a target class are less
      * specific than it. The target classes equivalent to those, through a cycle, are added.
      * @param classIri The class.
-     * @param getSuperClasses Gives the direct super classes of a class.
-     * @param getAncestors Gives the direct and indirect super classes of a target class.
+     * @param ancestry The class hierarchy.
      * @returns The target classes, each once.
      */
-    private _getNearestTargets(classIri: string, getSuperClasses: (classIri: string) => Iterable<string>, getAncestors: (targetClass: string) => ReadonlySet<string>): string[] {
+    private _getNearestTargets(classIri: string, ancestry: ClassAncestry): string[] {
         const visited = new Set<string>([classIri]);
         const pending = [classIri];
         const targets = new Set<string>();
@@ -146,7 +135,7 @@ export class IriShapeSet {
                 continue;
             }
 
-            for (const superClass of getSuperClasses(current)) {
+            for (const superClass of ancestry.getSuperClasses(current)) {
                 if (!visited.has(superClass)) {
                     visited.add(superClass);
                     pending.push(superClass);
@@ -155,8 +144,8 @@ export class IriShapeSet {
         }
 
         for (const target of [...targets]) {
-            for (const ancestor of getAncestors(target)) {
-                if (this._shapesByClass.has(ancestor) && getAncestors(ancestor).has(target)) {
+            for (const ancestor of ancestry.getAncestors(target)) {
+                if (this._shapesByClass.has(ancestor) && ancestry.getAncestors(ancestor).has(target)) {
                     targets.add(ancestor);
                 }
             }
@@ -179,45 +168,5 @@ export class IriShapeSet {
         }
 
         return shapes.length === 1 ? { kind: 'shape', shape: shapes[0] } : { kind: 'conflict', shapes };
-    }
-
-    /**
-     * Get the classes that no other class of a list is more specific than: those that are not a
-     * super class of another class of the list, unless that class is also a super class of them.
-     * @param classes The classes, each once.
-     * @param getAncestors Gives the direct and indirect super classes of a class of the list.
-     * @returns The most specific classes, in the order of the list.
-     */
-    private static _getMostSpecific(classes: readonly string[], getAncestors: (classIri: string) => ReadonlySet<string>): string[] {
-        if (classes.length < 2) {
-            return [...classes];
-        }
-
-        return classes.filter(general => !classes.some(specific => specific !== general
-            && getAncestors(specific).has(general)
-            && !getAncestors(general).has(specific)));
-    }
-
-    /**
-     * Get the direct and indirect super classes of a class. The class is among them only when it is
-     * its own super class through a cycle.
-     * @param classIri The class.
-     * @param getSuperClasses Gives the direct super classes of a class.
-     * @returns The super classes.
-     */
-    private static _getAncestors(classIri: string, getSuperClasses: (classIri: string) => Iterable<string>): ReadonlySet<string> {
-        const ancestors = new Set<string>();
-        const pending = [classIri];
-
-        while (pending.length > 0) {
-            for (const superClass of getSuperClasses(pending.pop()!)) {
-                if (!ancestors.has(superClass)) {
-                    ancestors.add(superClass);
-                    pending.push(superClass);
-                }
-            }
-        }
-
-        return ancestors;
     }
 }

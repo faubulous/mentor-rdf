@@ -1,6 +1,7 @@
 import * as rdfjs from "@rdfjs/types";
 import { SH } from "../../ontologies";
 import { RdfDataFactory } from "../rdf-data-factory";
+import { ClassAncestry } from "./class-ancestry";
 import { IriShape } from "./iri-shape";
 import { IriShapeContext } from "./iri-shape-context";
 import { IriShapeSet } from "./iri-shape-set";
@@ -35,18 +36,21 @@ export class IriValidator {
 
     /**
      * Validate the IRIs of the typed, named resources of a document.
-     * @param context The graph, prefixes and base of the document.
-     * @param validateIri Validates the IRI of a resource against the shape that names it; by
-     * default {@link IriShape.validate}. An {@link IncrementalIriValidator} passes the status
-     * it kept.
+     * @param context The graph, prefixes and base of the document; its class hierarchy, if it has
+     * none, is that of the options.
+     * @param validateIri Validates the IRI of a resource against the shape that names it, in the
+     * context it is given, which holds the class hierarchy of this run; by default
+     * {@link IriShape.validate}. An {@link IncrementalIriValidator} passes the status it kept.
      * @returns The results, in the order of the subjects; a missing namespace is reported once.
      */
-    validate(context: IriShapeContext, validateIri: (subject: rdfjs.NamedNode, shape: IriShape) => IriStatus = (subject, shape) => shape.validate(subject, context)): IriValidationResult[] {
+    validate(context: IriShapeContext, validateIri: (subject: rdfjs.NamedNode, shape: IriShape, context: IriShapeContext) => IriStatus = (subject, shape, shapeContext) => shape.validate(subject, shapeContext)): IriValidationResult[] {
         if (this._shapes.isEmpty) {
             return [];
         }
 
-        const match = this._shapes.createMatcher(this._options.getSuperClasses ?? (() => []));
+        const classAncestry = context.classAncestry ?? new ClassAncestry(this._options.getSuperClasses);
+        const shapeContext: IriShapeContext = { ...context, classAncestry };
+        const match = this._shapes.createMatcher(classAncestry);
         const results: IriValidationResult[] = [];
         let namespaceReported = false;
 
@@ -68,7 +72,7 @@ export class IriValidator {
                 continue;
             }
 
-            const result = this._getResult(subject, matched.shape, validateIri(subject, matched.shape), context);
+            const result = this._getResult(subject, matched.shape, validateIri(subject, matched.shape, shapeContext), context);
 
             if (result?.code === 'MissingIriNamespace') {
                 if (!namespaceReported) {

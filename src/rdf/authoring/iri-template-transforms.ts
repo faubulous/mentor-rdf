@@ -27,14 +27,15 @@ export class IriTemplateTransforms {
     /**
      * The transforms that turn the text of a slot value into another text, by name.
      */
-    private static readonly _textTransforms: Readonly<Record<string, (text: string) => string>> = {
+    private static readonly _textTransforms: Readonly<Record<string, (text: string) => string | undefined>> = {
         pascal: text => IriTemplateTransforms._joinWords(text, '', IriTemplateTransforms._writeCapitalized),
         camel: text => IriTemplateTransforms._joinWords(text, '', IriTemplateTransforms._writeCamelCased),
         snake: text => IriTemplateTransforms._joinWords(text, '_', IriTemplateTransforms._writeLowerCased),
         kebab: text => IriTemplateTransforms._joinWords(text, '-', IriTemplateTransforms._writeLowerCased),
         lower: text => text.toLowerCase(),
         upper: text => text.toUpperCase(),
-        ascii: text => IriTemplateTransforms._getAsciiSpelling(text)
+        ascii: text => IriTemplateTransforms._getAsciiSpelling(text),
+        digits: text => IriTemplateTransforms._getLastDigits(text)
     };
 
     /**
@@ -69,14 +70,15 @@ export class IriTemplateTransforms {
      * @param term The value: an IRI gives its local part, a literal its lexical form, unless the
      * first transform is `iri` or `namespace`.
      * @param transforms The names of the transforms, in the order they apply.
-     * @returns The text.
+     * @returns The text, or `undefined` when a transform finds nothing to give, such as `digits` in
+     * a text without digits.
      */
-    static apply(term: rdfjs.Term, transforms: readonly string[]): string {
+    static apply(term: rdfjs.Term, transforms: readonly string[]): string | undefined {
         const first = transforms[0];
         const valueTransform = first !== undefined ? IriTemplateTransforms._valueTransforms[first] : undefined;
-        let text = valueTransform ? valueTransform(term) : IriTemplateTransforms._getText(term);
+        let text: string | undefined = valueTransform ? valueTransform(term) : IriTemplateTransforms.getText(term);
 
-        for (let index = valueTransform ? 1 : 0; index < transforms.length; index++) {
+        for (let index = valueTransform ? 1 : 0; index < transforms.length && text !== undefined; index++) {
             text = IriTemplateTransforms._textTransforms[transforms[index]](text);
         }
 
@@ -84,11 +86,11 @@ export class IriTemplateTransforms {
     }
 
     /**
-     * Get the default text of a value.
+     * Get the default text of a value, before any transform.
      * @param term The value.
      * @returns The local part of an IRI, the lexical form of a literal.
      */
-    private static _getText(term: rdfjs.Term): string {
+    static getText(term: rdfjs.Term): string {
         return term.termType === 'NamedNode' ? Uri.getLocalPart(term.value) ?? term.value : term.value;
     }
 
@@ -185,6 +187,17 @@ export class IriTemplateTransforms {
      */
     private static _writeLowerCased(text: string, start: number, end: number): string {
         return text.slice(start, end).toLowerCase();
+    }
+
+    /**
+     * Get the last run of digits in a text, as written: `0000025` in `BFO_0000025`.
+     * @param text The text.
+     * @returns The digits, or `undefined` when the text has none.
+     */
+    private static _getLastDigits(text: string): string | undefined {
+        const runs = text.match(/[0-9]+/g);
+
+        return runs ? runs[runs.length - 1] : undefined;
     }
 
     /**

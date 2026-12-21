@@ -116,3 +116,84 @@ skos:Concept a owl:Class ; rdfs:label "Concept" .
         expect(new IriValidator(SHAPES).validate({ ...parsed, graph }).map(describeResult)).toEqual(['NonconformingIri :Pump_Station :PumpStation sh:Warning', 'PendingIri :Unnamed - sh:Warning']);
     });
 });
+
+describe("IriValidator, type rule", () => {
+    const equipment = `<${PLANT_NAMESPACE}Equipment>`;
+
+    const pump = `<${PLANT_NAMESPACE}Pump>`;
+
+    const superClasses: Readonly<Record<string, readonly string[]>> = {
+        [`${PLANT_NAMESPACE}Pump`]: [`${PLANT_NAMESPACE}Equipment`],
+        [`${PLANT_NAMESPACE}Valve`]: [`${PLANT_NAMESPACE}Equipment`],
+        [`${PLANT_NAMESPACE}Loop1`]: [`${PLANT_NAMESPACE}Loop2`],
+        [`${PLANT_NAMESPACE}Loop2`]: [`${PLANT_NAMESPACE}Loop1`, `${PLANT_NAMESPACE}Equipment`]
+    };
+
+    /**
+     * Create a validator for shapes, with the hierarchy of the plant classes.
+     * @param shapes The shapes, after the prefixes of the shape graphs.
+     * @returns The validator.
+     */
+    function createValidator(shapes: string): IriValidator {
+        return new IriValidator(readShapes(SHAPE_PREFIXES + shapes).shapes, { getSuperClasses: classIri => superClasses[classIri] ?? [] });
+    }
+
+    const typeAndLabel = createValidator(`
+:EquipmentShape a sh:NodeShape ; sh:targetClass ${equipment} ;
+    mint:iri [ mint:localPart "{rdf:type}_{rdfs:label|pascal}" ] .
+`);
+
+    it('reads the type under the targets of the shape, dropping the others', () => {
+        expect(validate(':Pump_Main a owl:NamedIndividual, :Pump ; rdfs:label "main" .', typeAndLabel)).toEqual([]);
+    });
+
+    it('reads the most specific of the types under the targets', () => {
+        expect(validate(':Pump_Spare a :Pump, :Equipment ; rdfs:label "spare" .', typeAndLabel)).toEqual([]);
+        expect(validate(':Spare a :Equipment, :Pump ; rdfs:label "spare" .', typeAndLabel)).toEqual(['NonconformingIri :Spare :Pump_Spare sh:Warning']);
+    });
+
+    it('reports unrelated types and types in a cycle as ambiguous', () => {
+        expect(validate(`
+:Twin a :Pump, :Valve ; rdfs:label "twin" .
+:Loop a :Loop1, :Loop2 ; rdfs:label "loop" .
+`, typeAndLabel)).toEqual([
+            'AmbiguousIriTemplate :Twin - sh:Warning',
+            'AmbiguousIriTemplate :Loop - sh:Warning'
+        ]);
+    });
+
+    it('applies the rule to the first step of a longer path', () => {
+        const validator = createValidator(`
+:EquipmentShape a sh:NodeShape ; sh:targetClass ${equipment} ;
+    mint:iri [ mint:localPart "{rdf:type/skos:notation}-{rdfs:label|kebab}" ] .
+`);
+
+        expect(validate(`
+:Pump skos:notation "P" .
+:Equipment skos:notation "E" .
+:P-main a :Pump, :Equipment ; rdfs:label "main" .
+`, validator)).toEqual([]);
+    });
+
+    it('takes the targets of the node shape that named the resource when node shapes share an IRI shape', () => {
+        const validator = createValidator(`
+:Shared a mint:IriShape ; mint:localPart "{rdf:type}_{rdfs:label|pascal}" .
+:PumpShape a sh:NodeShape ; sh:targetClass ${pump} ; mint:iri :Shared .
+:EquipmentShape a sh:NodeShape ; sh:targetClass ${equipment} ; mint:iri :Shared .
+`);
+
+        expect(validate(':Pump_Twin a :Pump, :Valve ; rdfs:label "twin" .', validator)).toEqual([]);
+    });
+
+    it('makes a slot without digits pending', () => {
+        const validator = createValidator(`
+:EquipmentShape a sh:NodeShape ; sh:targetClass ${equipment} ;
+    mint:iri [ mint:localPart "E{skos:notation|digits}" ] .
+`);
+
+        expect(validate(`
+:E042 a :Equipment ; skos:notation "EQ-042" .
+:Unnumbered a :Equipment ; skos:notation "EQ" .
+`, validator)).toEqual(['PendingIri :Unnumbered - sh:Warning']);
+    });
+});
