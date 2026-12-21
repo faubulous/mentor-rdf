@@ -1,5 +1,6 @@
 /**
- * The status code of a validation result: what is wrong with the IRI of a resource.
+ * The status code of a validation result: what is wrong with the IRI of a resource or with a value
+ * a value shape makes.
  */
 export type IriValidationStatusCode =
     | 'NonconformingIri'
@@ -8,4 +9,9 @@ export type IriValidationStatusCode =
     | 'AmbiguousIriTemplate'
     | 'InvalidIri'
     | 'MissingIriNamespace'
-    | 'IriShapeConflict';
+    | 'IriShapeConflict'
+    | 'PendingValue'
+    | 'NonconformingValue'
+    | 'AmbiguousValueTemplate'
+    | 'ValueCollision'
+    | 'ValueShapeConflict';

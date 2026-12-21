@@ -8,6 +8,7 @@ import { IriShapeReport } from "./iri-shape-report";
 import { IriShapeSet } from "./iri-shape-set";
 import { IriTemplate } from "./iri-template";
 import { IriTemplateSyntaxError } from "./iri-template-syntax-error";
+import { ValueShapeReader } from "./value-shape-reader";
 
 /**
  * The terms of the minting vocabulary this version of Mentor knows.
@@ -15,11 +16,12 @@ import { IriTemplateSyntaxError } from "./iri-template-syntax-error";
 const KNOWN_MINT_TERMS: ReadonlySet<string> = new Set(Object.values(MINT).filter(iri => iri.startsWith(_MINT)));
 
 /**
- * Reads the IRI shapes (`mint:iri`, `mint:IriShape`) of SHACL shape graphs.
+ * Reads the IRI shapes (`mint:iri`, `mint:IriShape`) and value shapes (`mint:value`,
+ * `mint:ValueShape`) of SHACL shape graphs.
  */
 export class IriShapeReader {
     /**
-     * Read the IRI shapes of a shape graph.
+     * Read the IRI shapes and value shapes of a shape graph.
      * @param quads The statements of the shape graph.
      * @param prefixes The namespaces of the prefixes declared where the shapes are written; the
      * paths in templates use them.
@@ -42,7 +44,9 @@ export class IriShapeReader {
 
         problems.push(...IriShapeReader._findConflicts(shapes));
 
-        return { shapes: new IriShapeSet(shapes), problems };
+        const valueShapes = ValueShapeReader.read(statements, graph, prefixes, shapes, nodeShape => IriShapeReader._getTargetClasses(graph, nodeShape), problems);
+
+        return { shapes: new IriShapeSet(shapes, valueShapes), problems };
     }
 
     /**

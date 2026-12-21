@@ -251,22 +251,7 @@ export class IriShape {
      * @returns The one type to read, several when they are equally specific, or none.
      */
     selectTypes(types: readonly rdfjs.Term[], ancestry: ClassAncestry): rdfjs.Term[] {
-        const classes = types.filter(type => type.termType === 'NamedNode');
-        const reached = this.targetClasses.filter(target => classes.some(type => type.value === target || ancestry.getAncestors(type.value).has(target)));
-        const matched = new Set(ancestry.getMostSpecific(reached));
-        const allowed = new Set<string>();
-
-        for (const targets of this._targetClassesByNodeShape.values()) {
-            if (targets.some(target => matched.has(target))) {
-                targets.forEach(target => allowed.add(target));
-            }
-        }
-
-        const kept = classes.filter(type => ancestry.fallsUnder(type.value, allowed));
-        const mostSpecific = new Set(ancestry.getMostSpecific([...new Set(kept.map(type => type.value))]));
-
-        // Each most specific type once, as the resource first states it.
-        return kept.filter(type => mostSpecific.delete(type.value));
+        return ancestry.selectTypes(types, this._targetClassesByNodeShape.values());
     }
 
     /**

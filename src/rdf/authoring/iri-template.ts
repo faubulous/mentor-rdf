@@ -42,8 +42,9 @@ const UUID_PATTERN = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
 const ULID_PATTERN = '[0-9A-HJKMNP-TV-Z]{26}';
 
 /**
- * The template of the local part or the namespace of an IRI: literal text with slots in braces,
- * e.g. `{rdfs:label|pascal}`, `C{counter|6}` or `{prefix:}{skos:inScheme}/`.
+ * The template of the local part or the namespace of an IRI, or of the value of a property: literal
+ * text with slots in braces, e.g. `{rdfs:label|pascal}`, `C{counter|6}`, `{prefix:}{skos:inScheme}/`
+ * or `BFO:{$this|digits}`.
  */
 export class IriTemplate {
     /**
@@ -68,6 +69,12 @@ export class IriTemplate {
     readonly isGenerative: boolean;
 
     /**
+     * Indicate whether the template reads the resource itself, by a `{$this}` slot, so that its text
+     * can only be given once the resource has its IRI.
+     */
+    readonly readsThis: boolean;
+
+    /**
      * Create a template from its parts.
      * @param source The text the template was parsed from.
      * @param kind What the template makes.
@@ -78,6 +85,7 @@ export class IriTemplate {
         this.kind = kind;
         this.parts = parts;
         this.isGenerative = parts.some(part => part.kind === 'counter' || part.kind === 'uuid' || part.kind === 'ulid');
+        this.readsThis = parts.some(part => part.kind === 'this');
     }
 
     /**
@@ -254,6 +262,23 @@ export class IriTemplate {
     }
 
     /**
+     * Get the predicates the template reads on the resource itself: the first step of each path that
+     * goes forward from it.
+     * @returns The IRIs of the predicates, each once.
+     */
+    getSubjectPredicates(): string[] {
+        const predicates = new Set<string>();
+
+        for (const part of this.parts) {
+            if (part.kind === 'path' && !part.path.steps[0].inverse) {
+                predicates.add(part.path.steps[0].predicate);
+            }
+        }
+
+        return [...predicates];
+    }
+
+    /**
      * Get the highest number a counter has given among IRIs, plus one.
      * @param iris The existing IRIs.
      * @param pattern The pattern of the counter, whose first group is the number.
@@ -316,6 +341,8 @@ export class IriTemplate {
                 return context.base ?? { kind: 'pending', slot: 'base' };
             case 'path':
                 return IriTemplate._getPathText(part, context);
+            case 'this':
+                return IriTemplateTransforms.apply(context.subject, part.transforms) ?? { kind: 'pending', slot: '$this' };
             default:
                 return '';
         }
@@ -486,6 +513,12 @@ export class IriTemplate {
             return { kind: head };
         }
 
+        if (head === '$this') {
+            IriTemplate._validateTransforms(options);
+
+            return { kind: 'this', transforms: options };
+        }
+
         if (head.startsWith('prefix:')) {
             IriTemplate._expectNoOptions(head, options);
 
@@ -526,6 +559,22 @@ export class IriTemplate {
             throw new IriTemplateSyntaxError('A slot is empty.');
         }
 
+        IriTemplate._validateTransforms(transforms);
+
+        const path = IriTemplate._parsePath(pathText, prefixes);
+        const readsType = !path.steps[0].inverse && path.steps[0].predicate === RDF.type;
+        const pathAfterType = readsType && path.steps.length > 1 ? new PropertyPathEvaluator(path.steps.slice(1)) : undefined;
+
+        return { kind: 'path', source: head, path, language: language?.[1], transforms, readsType, pathAfterType };
+    }
+
+    /**
+     * Make sure the transforms of a slot are known and in order.
+     * @param transforms The names of the transforms.
+     * @throws {IriTemplateSyntaxError} When a transform is unknown, or one that chooses the text of
+     * a value does not come first.
+     */
+    private static _validateTransforms(transforms: readonly string[]): void {
         for (const [index, name] of transforms.entries()) {
             if (!IriTemplateTransforms.isKnown(name)) {
                 throw new IriTemplateSyntaxError(`'${name}' is not a transform.`);
@@ -535,12 +584,6 @@ export class IriTemplate {
                 throw new IriTemplateSyntaxError(`The transform '${name}' must come first.`);
             }
         }
-
-        const path = IriTemplate._parsePath(pathText, prefixes);
-        const readsType = !path.steps[0].inverse && path.steps[0].predicate === RDF.type;
-        const pathAfterType = readsType && path.steps.length > 1 ? new PropertyPathEvaluator(path.steps.slice(1)) : undefined;
-
-        return { kind: 'path', source: head, path, language: language?.[1], transforms, readsType, pathAfterType };
     }
 
     /**
@@ -595,8 +638,12 @@ export class IriTemplate {
                 throw new IriTemplateSyntaxError(`A namespace takes no {${part.kind}}.`);
             }
 
-            if (kind === 'localPart' && (part.kind === 'prefix' || part.kind === 'base')) {
+            if (kind !== 'namespace' && (part.kind === 'prefix' || part.kind === 'base')) {
                 throw new IriTemplateSyntaxError(`{${part.kind === 'prefix' ? 'prefix:…' : 'base'}} is only allowed in a namespace.`);
+            }
+
+            if (kind !== 'value' && part.kind === 'this') {
+                throw new IriTemplateSyntaxError('{$this} is only allowed in the template of a value.');
             }
         }
     }

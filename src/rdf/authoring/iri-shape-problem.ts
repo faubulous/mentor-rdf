@@ -10,8 +10,9 @@ export interface IriShapeProblem {
     readonly code: IriShapeStatusCode;
 
     /**
-     * The IRI or blank node label of the resource the problem is about: a node shape, an IRI shape
-     * or, for a term of the minting vocabulary this version does not know, the term.
+     * The IRI or blank node label of the resource the problem is about: a node shape, a property
+     * shape, an IRI shape or, for a term of the minting vocabulary this version does not know, the
+     * term.
      */
     readonly focusNode: string;
 

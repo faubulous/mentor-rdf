@@ -1,5 +1,8 @@
+import * as rdfjs from "@rdfjs/types";
+
 /**
- * Options of an {@link IriValidator}: the class hierarchy and the IRIs defined elsewhere.
+ * Options of an {@link IriValidator}: the class hierarchy, and the IRIs and values defined
+ * elsewhere.
  */
 export interface IriValidationOptions {
     /**
@@ -14,4 +17,11 @@ export interface IriValidationOptions {
      * so that an IRI a resource should get but is taken is reported as a collision.
      */
     readonly isDefinedElsewhere?: (iri: string) => boolean;
+
+    /**
+     * Indicates whether a resource described anywhere the graph of the document does not cover has
+     * a value for a property, so that a value that must be unique but is taken is reported as a
+     * collision.
+     */
+    readonly isValueUsedElsewhere?: (predicate: string, value: rdfjs.Term) => boolean;
 }

@@ -1,3 +1,4 @@
+import { RdfDataFactory } from "../rdf-data-factory";
 import { ClassAncestry } from "./class-ancestry";
 
 /**
@@ -57,6 +58,17 @@ describe('ClassAncestry', () => {
         expect(ancestry.getMostSpecific(['Equipment', 'Pump'])).toEqual(['Pump']);
         expect(ancestry.getMostSpecific(['Pump', 'Valve'])).toEqual(['Pump', 'Valve']);
         expect(ancestry.getMostSpecific(['Loop1', 'Loop2', 'Equipment'])).toEqual(['Loop1', 'Loop2']);
+    });
+
+    it('selects the most specific type under the targets of the node shapes that name a resource', () => {
+        const { ancestry } = createAncestry();
+        const types = (...classes: string[]) => classes.map(type => RdfDataFactory.namedNode(type));
+        const values = (terms: readonly { value: string }[]) => terms.map(term => term.value);
+
+        expect(values(ancestry.selectTypes(types('NamedIndividual', 'Equipment', 'Pump'), [['Equipment']]))).toEqual(['Pump']);
+        expect(values(ancestry.selectTypes(types('Pump', 'Valve'), [['Equipment']]))).toEqual(['Pump', 'Valve']);
+        expect(values(ancestry.selectTypes(types('Pump', 'Valve'), [['Pump'], ['Equipment']]))).toEqual(['Pump']);
+        expect(values(ancestry.selectTypes(types('NamedIndividual'), [['Equipment']]))).toEqual([]);
     });
 
     it('lets every class stand for itself without a hierarchy', () => {

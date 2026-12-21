@@ -20,6 +20,10 @@ export type IriTemplatePart =
          */
         readonly pathAfterType?: PropertyPathEvaluator;
     }
+    | {
+        readonly kind: 'this';
+        readonly transforms: readonly string[];
+    }
     | { readonly kind: 'counter'; readonly width: number }
     | { readonly kind: 'uuid' }
     | { readonly kind: 'ulid' }

@@ -1,3 +1,5 @@
+import * as rdfjs from "@rdfjs/types";
+
 /**
  * The super classes of classes, read through a function once per class and kept, and the
  * specificity of classes that follows from them. Create one per run over a document and class
@@ -84,6 +86,35 @@ export class ClassAncestry {
         return classes.filter(general => !classes.some(specific => specific !== general
             && this.getAncestors(specific).has(general)
             && !this.getAncestors(general).has(specific)));
+    }
+
+    /**
+     * Apply the type rule to the types of a resource that shapes name: the most specific of the
+     * target classes the types fall under tell which node shapes named the resource; types outside
+     * the targets of those node shapes are dropped, and of the rest the most specific are kept.
+     * @param types The types of the resource.
+     * @param targetClassesByNodeShape The target classes of each node shape that may name it.
+     * @returns The one type to read, several when they are equally specific, or none.
+     */
+    selectTypes(types: readonly rdfjs.Term[], targetClassesByNodeShape: Iterable<readonly string[]>): rdfjs.Term[] {
+        const groups = [...targetClassesByNodeShape];
+        const classes = types.filter(type => type.termType === 'NamedNode');
+        const targets = [...new Set(groups.flat())];
+        const reached = targets.filter(target => classes.some(type => type.value === target || this.getAncestors(type.value).has(target)));
+        const matched = new Set(this.getMostSpecific(reached));
+        const allowed = new Set<string>();
+
+        for (const group of groups) {
+            if (group.some(target => matched.has(target))) {
+                group.forEach(target => allowed.add(target));
+            }
+        }
+
+        const kept = classes.filter(type => this.fallsUnder(type.value, allowed));
+        const mostSpecific = new Set(this.getMostSpecific([...new Set(kept.map(type => type.value))]));
+
+        // Each most specific type once, as the resource first states it.
+        return kept.filter(type => mostSpecific.delete(type.value));
     }
 
     /**

@@ -1,4 +1,5 @@
 /**
- * What a template makes: the local part of an IRI or its namespace. They allow different slots.
+ * What a template makes: the local part of an IRI, its namespace, or the value of a property. They
+ * allow different slots.
  */
-export type IriTemplateKind = 'localPart' | 'namespace';
+export type IriTemplateKind = 'localPart' | 'namespace' | 'value';
