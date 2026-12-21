@@ -10,7 +10,7 @@
 	owl:versionIRI <https://w3id.org/mentor-vscode/mint/1.0.0> ;
 	owl:versionInfo "1.0.0" ;
 	dct:title "Mentor Minting Vocabulary"@en ;
-	dct:description "Extensions of SHACL used by Mentor to mint IRIs and values: how the IRIs of the focus nodes of a node shape are made. The namespace carries no version: a term never changes its meaning and is never removed, new behaviour comes with new terms, and a term no longer needed is marked owl:deprecated. The release is recorded in owl:versionIRI and owl:versionInfo."@en .
+	dct:description "Extensions of SHACL for minting the IRIs of resources and the values of their properties from templates."@en .
 
 mint:IriShape a owl:Class , rdfs:Class ;
 	rdfs:label "IRI shape"@en ;
