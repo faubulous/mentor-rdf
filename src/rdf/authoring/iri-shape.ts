@@ -242,6 +242,17 @@ export class IriShape {
     }
 
     /**
+     * Get the predicates the templates of the shape read on the resource itself: the first step of
+     * each path of the local part and of a namespace template that goes forward from it.
+     * @returns The IRIs of the predicates, each once.
+     */
+    getSubjectPredicates(): string[] {
+        const templates = this.namespace?.kind === 'template' ? [this.localPart, this.namespace.template] : [this.localPart];
+
+        return [...new Set(templates.flatMap(template => template.getSubjectPredicates()))];
+    }
+
+    /**
      * Apply the type rule to the types of a resource this shape names: types outside the targets of
      * the node shapes that named it are dropped, and of the rest the most specific are kept. The
      * node shapes that named it are those with the most specific of this shape's target classes
