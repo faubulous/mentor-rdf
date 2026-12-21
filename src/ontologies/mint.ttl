@@ -1,52 +1,45 @@
 @prefix dct: <http://purl.org/dc/terms/> .
+@prefix mint: <https://w3id.org/mentor-vscode/mint#> .
 @prefix owl: <http://www.w3.org/2002/07/owl#> .
 @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix sh: <http://www.w3.org/ns/shacl#> .
-@prefix shx: <https://w3id.org/mentor-vscode/shacl/1.0#> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 
-<https://w3id.org/mentor-vscode/shacl/1.0> a owl:Ontology ;
-	owl:versionIRI <https://w3id.org/mentor-vscode/shacl/1.0.0> ;
+<https://w3id.org/mentor-vscode/mint> a owl:Ontology ;
+	owl:versionIRI <https://w3id.org/mentor-vscode/mint/1.0.0> ;
 	owl:versionInfo "1.0.0" ;
-	dct:title "Mentor SHACL Extensions"@en ;
-	dct:description "Extensions of SHACL used by Mentor: rules for the IRIs of the focus nodes of a node shape. The namespace carries the feature version; a new feature set comes with a new namespace."@en .
+	dct:title "Mentor Minting Vocabulary"@en ;
+	dct:description "Extensions of SHACL used by Mentor to mint IRIs and values: how the IRIs of the focus nodes of a node shape are made. The namespace carries no version: a term never changes its meaning and is never removed, new behaviour comes with new terms, and a term no longer needed is marked owl:deprecated. The release is recorded in owl:versionIRI and owl:versionInfo."@en .
 
-shx:IriShape a owl:Class , rdfs:Class ;
+mint:IriShape a owl:Class , rdfs:Class ;
 	rdfs:label "IRI shape"@en ;
 	rdfs:comment "How the IRIs of the focus nodes of a node shape are made: a namespace and a template for the local part. A named IRI shape can be shared by several node shapes."@en ;
-	rdfs:isDefinedBy <https://w3id.org/mentor-vscode/shacl/1.0> .
+	rdfs:isDefinedBy <https://w3id.org/mentor-vscode/mint> .
 
-shx:iri a owl:ObjectProperty , rdf:Property ;
+mint:iri a owl:ObjectProperty , rdf:Property ;
 	rdfs:label "IRI"@en ;
 	rdfs:comment "Links a node shape to the IRI shape its focus nodes are named by. At most one per node shape."@en ;
 	rdfs:domain sh:NodeShape ;
-	rdfs:range shx:IriShape ;
-	rdfs:isDefinedBy <https://w3id.org/mentor-vscode/shacl/1.0> .
+	rdfs:range mint:IriShape ;
+	rdfs:isDefinedBy <https://w3id.org/mentor-vscode/mint> .
 
-shx:localPart a owl:DatatypeProperty , rdf:Property ;
+mint:localPart a owl:DatatypeProperty , rdf:Property ;
 	rdfs:label "local part"@en ;
 	rdfs:comment "Template for the local part of the IRI: literal text with slots in braces. A slot reads values along a property path from the named resource, e.g. {rdfs:label|pascal} or {^sh:property}, or is one of {counter|6}, {uuid} and {ulid}. Transforms follow the path after '|': pascal, camel, snake, kebab, lower, upper, ascii, iri, namespace."@en ;
-	rdfs:domain shx:IriShape ;
+	rdfs:domain mint:IriShape ;
 	rdfs:range xsd:string ;
-	rdfs:isDefinedBy <https://w3id.org/mentor-vscode/shacl/1.0> .
+	rdfs:isDefinedBy <https://w3id.org/mentor-vscode/mint> .
 
-shx:namespace a rdf:Property ;
+mint:namespace a rdf:Property ;
 	rdfs:label "namespace"@en ;
 	rdfs:comment "The namespace of the IRI: an IRI when it is fixed, a string when it is a template. A namespace template takes the slots of a local part template except counters and identifiers, and {prefix:}, {prefix:name} and {base} of the document. Without a namespace, the document's empty prefix is used, then its base."@en ;
-	rdfs:domain shx:IriShape ;
-	rdfs:isDefinedBy <https://w3id.org/mentor-vscode/shacl/1.0> .
+	rdfs:domain mint:IriShape ;
+	rdfs:isDefinedBy <https://w3id.org/mentor-vscode/mint> .
 
-shx:language a owl:DatatypeProperty , rdf:Property ;
+mint:language a owl:DatatypeProperty , rdf:Property ;
 	rdfs:label "language"@en ;
 	rdfs:comment "The language of the literals a slot reads when it names none. Defaults to \"en\"."@en ;
-	rdfs:domain shx:IriShape ;
+	rdfs:domain mint:IriShape ;
 	rdfs:range xsd:string ;
-	rdfs:isDefinedBy <https://w3id.org/mentor-vscode/shacl/1.0> .
-
-shx:severity a owl:ObjectProperty , rdf:Property ;
-	rdfs:label "severity"@en ;
-	rdfs:comment "The severity of a validation result about an IRI that does not follow the IRI shape. Defaults to sh:Warning."@en ;
-	rdfs:domain shx:IriShape ;
-	rdfs:range sh:Severity ;
-	rdfs:isDefinedBy <https://w3id.org/mentor-vscode/shacl/1.0> .
+	rdfs:isDefinedBy <https://w3id.org/mentor-vscode/mint> .

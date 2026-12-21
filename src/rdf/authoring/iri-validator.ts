@@ -104,7 +104,7 @@ export class IriValidator {
                 return {
                     code: 'NonconformingIri',
                     focusNode,
-                    severity: sourceShape.severity,
+                    severity: SH.Warning,
                     sourceShape,
                     expected: status.expected,
                     message: status.expected !== undefined ? `The IRI does not follow its IRI shape; it should be <${status.expected}>.` : `The IRI does not follow its IRI shape '${sourceShape.localPart.source}'.`

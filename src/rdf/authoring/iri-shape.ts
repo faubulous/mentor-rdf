@@ -35,16 +35,16 @@ const NO_NAMESPACE: IriShapeFailureReason = Object.freeze({ kind: 'no-namespace'
 
 /**
  * How the IRIs of the focus nodes of one or more node shapes are made: a namespace and a template
- * for the local part, read from a `shx:IriShape`.
+ * for the local part, read from a `mint:IriShape`.
  */
 export class IriShape {
     /**
-     * The IRI or blank node label of the `shx:IriShape` the shape was read from.
+     * The IRI or blank node label of the `mint:IriShape` the shape was read from.
      */
     readonly id: string;
 
     /**
-     * The node shapes that link to the shape by `shx:iri`.
+     * The node shapes that link to the shape by `mint:iri`.
      */
     readonly nodeShapes: readonly string[];
 
@@ -69,8 +69,10 @@ export class IriShape {
     readonly language: string;
 
     /**
-     * How serious a validation result about an IRI that does not follow the shape is: the IRI of
-     * `sh:Violation`, `sh:Warning` or `sh:Info`.
+     * Always `sh:Warning`.
+     * @deprecated The shapes no longer set a severity: a result about an IRI that does not follow
+     * the shape is a warning, and the repository configuration overrides severities. Removed in
+     * the next major.
      */
     readonly severity: string;
 
@@ -78,14 +80,25 @@ export class IriShape {
      * Create an IRI shape.
      * @param options The parts of the shape.
      */
-    constructor(options: { id: string; nodeShapes: readonly string[]; targetClasses: readonly string[]; namespace?: IriShapeNamespace; localPart: IriTemplate; language?: string; severity?: string }) {
+    constructor(options: {
+        id: string;
+        nodeShapes: readonly string[];
+        targetClasses: readonly string[];
+        namespace?: IriShapeNamespace;
+        localPart: IriTemplate;
+        language?: string;
+        /**
+         * @deprecated Ignored; removed in the next major.
+         */
+        severity?: string;
+    }) {
         this.id = options.id;
         this.nodeShapes = options.nodeShapes;
         this.targetClasses = options.targetClasses;
         this.namespace = options.namespace;
         this.localPart = options.localPart;
         this.language = options.language ?? 'en';
-        this.severity = options.severity ?? SH.Warning;
+        this.severity = SH.Warning;
     }
 
     /**

@@ -8,19 +8,19 @@ import { describeResult, DOCUMENT_PREFIXES, parseTurtle, PLANT_NAMESPACE, PREFIX
 const SHAPES = readShapes(`${SHAPE_PREFIXES}
 :ClassShape a sh:NodeShape ;
     sh:targetClass owl:Class ;
-    shx:iri [ a shx:IriShape ; shx:localPart "{rdfs:label|pascal}" ] .
+    mint:iri [ a mint:IriShape ; mint:localPart "{rdfs:label|pascal}" ] .
 
 :ConceptShape a sh:NodeShape ;
     sh:targetClass skos:Concept ;
-    shx:iri [ a shx:IriShape ; shx:localPart "C{counter|3}" ; shx:severity sh:Info ] .
+    mint:iri [ a mint:IriShape ; mint:localPart "C{counter|3}" ] .
 
 :SchemeShape a sh:NodeShape ;
     sh:targetClass skos:ConceptScheme ;
-    shx:iri [ a shx:IriShape ; shx:localPart "{rdfs:label|kebab}" ] .
+    mint:iri [ a mint:IriShape ; mint:localPart "{rdfs:label|kebab}" ] .
 
 :CollectionShape a sh:NodeShape ;
     sh:targetClass skos:ConceptScheme ;
-    shx:iri [ a shx:IriShape ; shx:localPart "{rdfs:label|snake}" ] .
+    mint:iri [ a mint:IriShape ; mint:localPart "{rdfs:label|snake}" ] .
 `).shapes;
 
 /**
@@ -47,7 +47,7 @@ describe("IriValidator", () => {
 :Concept1 a skos:Concept .
 `)).toEqual([
             'NonconformingIri :Pump_Station :PumpStation sh:Warning',
-            'NonconformingIri :Concept1 - sh:Info'
+            'NonconformingIri :Concept1 - sh:Warning'
         ]);
     });
 
@@ -86,7 +86,7 @@ skos:Concept a owl:Class ; rdfs:label "Concept" .
     it('names instances of subclasses by the shape of their class', () => {
         const validator = new IriValidator(SHAPES, { getSuperClasses: classIri => classIri === `${PLANT_NAMESPACE}Term` ? [SKOS.Concept] : [] });
 
-        expect(validate(':Term1 a :Term .', validator)).toEqual(['NonconformingIri :Term1 - sh:Info']);
+        expect(validate(':Term1 a :Term .', validator)).toEqual(['NonconformingIri :Term1 - sh:Warning']);
     });
 
     it('reports resources that several shapes apply to equally', () => {

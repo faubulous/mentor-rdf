@@ -1,40 +1,34 @@
-import { OWL, RDFS, SH, SKOS, _SHX } from "../../ontologies";
+import { OWL, RDFS, SH, MINT, SKOS, _MINT } from "../../ontologies";
 import { readShapes, SHAPE_PREFIXES, SHAPES_NAMESPACE } from "./tests/helpers";
-
-/**
- * The namespace of a version of the Mentor SHACL extensions the reader does not support.
- */
-const UNSUPPORTED_NAMESPACE = _SHX.replace('/1.0#', '/1.1#');
 
 /**
  * The example shape graph of the specification of IRI shapes.
  */
 const EXAMPLE = `${SHAPE_PREFIXES}
-:PascalLabelIri a shx:IriShape ;
-    shx:localPart "{rdfs:label|pascal}" .
+:PascalLabelIri a mint:IriShape ;
+    mint:localPart "{rdfs:label|pascal}" .
 
 :ClassShape a sh:NodeShape ;
     sh:targetClass owl:Class, rdfs:Class ;
-    shx:iri :PascalLabelIri ;
+    mint:iri :PascalLabelIri ;
     sh:property [ sh:path rdfs:label ; sh:minCount 1 ; sh:order 1 ] .
 
 :PropertyShape a sh:NodeShape ;
     sh:targetClass rdf:Property ;
-    shx:iri [ a shx:IriShape ; shx:localPart "{rdfs:label|camel}" ] .
+    mint:iri [ a mint:IriShape ; mint:localPart "{rdfs:label|camel}" ] .
 
 :ConceptShape a sh:NodeShape ;
     sh:targetClass skos:Concept ;
-    shx:iri [
-        a shx:IriShape ;
-        shx:namespace "{skos:inScheme|iri}/" ;
-        shx:localPart "C{counter|6}" ;
-        shx:severity sh:Violation ;
-        shx:language "de"
+    mint:iri [
+        a mint:IriShape ;
+        mint:namespace "{skos:inScheme|iri}/" ;
+        mint:localPart "C{counter|6}" ;
+        mint:language "de"
     ] .
 
 :PropertyShapeShape a sh:NodeShape ;
     sh:targetClass sh:PropertyShape ;
-    shx:iri [ a shx:IriShape ; shx:localPart "{^sh:property}-{sh:path|camel}" ] .
+    mint:iri [ a mint:IriShape ; mint:localPart "{^sh:property}-{sh:path|camel}" ] .
 `;
 
 describe("IriShapeReader", () => {
@@ -51,15 +45,15 @@ describe("IriShapeReader", () => {
         expect(classes.targetClasses).toEqual([OWL.Class, RDFS.Class]);
         expect(classes.namespace).toBeUndefined();
         expect(concepts.namespace?.kind).toBe('template');
-        expect(concepts.severity).toBe(SH.Violation);
+        expect(concepts.severity).toBe(SH.Warning);
         expect(concepts.language).toBe('de');
     });
 
     it('merges the targets of node shapes that share an IRI shape', () => {
         const { shapes } = readShapes(`${SHAPE_PREFIXES}
-:Named a shx:IriShape ; shx:localPart "{rdfs:label|pascal}" .
-:A a sh:NodeShape ; sh:targetClass owl:Class ; shx:iri :Named .
-:B a sh:NodeShape ; sh:targetClass skos:ConceptScheme ; shx:iri :Named .
+:Named a mint:IriShape ; mint:localPart "{rdfs:label|pascal}" .
+:A a sh:NodeShape ; sh:targetClass owl:Class ; mint:iri :Named .
+:B a sh:NodeShape ; sh:targetClass skos:ConceptScheme ; mint:iri :Named .
 `);
 
         expect(shapes.shapes).toHaveLength(1);
@@ -69,7 +63,7 @@ describe("IriShapeReader", () => {
 
     it('takes a node shape that is a class as its own target', () => {
         const { shapes } = readShapes(`${SHAPE_PREFIXES}
-:Pump a sh:NodeShape, owl:Class ; shx:iri [ shx:localPart "P{counter}" ] .
+:Pump a sh:NodeShape, owl:Class ; mint:iri [ mint:localPart "P{counter}" ] .
 `);
 
         expect(shapes.shapes[0].targetClasses).toEqual([`${SHAPES_NAMESPACE}Pump`]);
@@ -77,11 +71,11 @@ describe("IriShapeReader", () => {
 
     it('reports incomplete IRI shapes and leaves them out', () => {
         const { shapes, problems } = readShapes(`${SHAPE_PREFIXES}
-:TwoLinks a sh:NodeShape ; sh:targetClass owl:Class ; shx:iri [ shx:localPart "a" ], [ shx:localPart "b" ] .
-:NoLocalPart a sh:NodeShape ; sh:targetClass owl:Class ; shx:iri [ shx:namespace <https://example.org/> ] .
-:NoTarget a sh:NodeShape ; shx:iri [ shx:localPart "{rdfs:label}" ] .
-:BadTemplate a sh:NodeShape ; sh:targetClass owl:Class ; shx:iri [ shx:localPart "{rdfs:label|title}" ] .
-:BadNamespace a sh:NodeShape ; sh:targetClass owl:Class ; shx:iri [ shx:localPart "x" ; shx:namespace "{counter}" ] .
+:TwoLinks a sh:NodeShape ; sh:targetClass owl:Class ; mint:iri [ mint:localPart "a" ], [ mint:localPart "b" ] .
+:NoLocalPart a sh:NodeShape ; sh:targetClass owl:Class ; mint:iri [ mint:namespace <https://example.org/> ] .
+:NoTarget a sh:NodeShape ; mint:iri [ mint:localPart "{rdfs:label}" ] .
+:BadTemplate a sh:NodeShape ; sh:targetClass owl:Class ; mint:iri [ mint:localPart "{rdfs:label|title}" ] .
+:BadNamespace a sh:NodeShape ; sh:targetClass owl:Class ; mint:iri [ mint:localPart "x" ; mint:namespace "{counter}" ] .
 `);
 
         expect(shapes.isEmpty).toBe(true);
@@ -94,32 +88,38 @@ describe("IriShapeReader", () => {
         ]);
     });
 
-    it('reports terms of versions it does not support', () => {
-        const { problems } = readShapes(`${SHAPE_PREFIXES}
-PREFIX shx11: <${UNSUPPORTED_NAMESPACE}>
-:Shape a sh:NodeShape ; sh:targetClass owl:Class ; shx11:iri [ shx11:localPart "x" ] .
+    it('reports each term of the minting vocabulary it does not know once, and reads the rest of the shape', () => {
+        const { shapes, problems } = readShapes(`${SHAPE_PREFIXES}
+mint:Rule rdfs:subClassOf mint:IriShape .
+:A a sh:NodeShape ; sh:targetClass owl:Class ; mint:iri [ mint:localPart "{rdfs:label|pascal}" ; mint:severity sh:Info ; mint:caseSensitive true ] .
+:B a sh:NodeShape ; sh:targetClass skos:Concept ; mint:iri [ mint:localPart "C{counter|3}" ; mint:caseSensitive false ] .
 `);
 
-        expect(problems).toEqual([expect.objectContaining({ code: 'UnsupportedShapeFeature', focusNode: UNSUPPORTED_NAMESPACE })]);
+        expect(problems.map(problem => [problem.code, problem.focusNode])).toEqual([
+            ['UnsupportedShapeFeature', `${_MINT}Rule`],
+            ['UnsupportedShapeFeature', `${_MINT}severity`],
+            ['UnsupportedShapeFeature', `${_MINT}caseSensitive`]
+        ]);
+        expect(problems[0].message).toBe(`<${_MINT}Rule> is not supported by this version of Mentor.`);
+        expect(shapes.shapes.map(shape => shape.localPart.source)).toEqual(['{rdfs:label|pascal}', 'C{counter|3}']);
     });
 
-    it('accepts imports of the vocabulary of its version and reports those of others', () => {
-        const supported = _SHX.slice(0, -1);
+    it('accepts the IRIs of its vocabulary and of its releases', () => {
         const { problems } = readShapes(`${SHAPE_PREFIXES}
 <> a owl:Ontology ;
-    owl:imports <${supported}>, <${supported}.0>, <${UNSUPPORTED_NAMESPACE.slice(0, -1)}.2> .
+    owl:imports <${MINT.mint}>, <${MINT.mint}/1.0.0> .
 `);
 
-        expect(problems).toEqual([expect.objectContaining({ code: 'UnsupportedShapeFeature', focusNode: UNSUPPORTED_NAMESPACE })]);
+        expect(problems).toEqual([]);
     });
 
     it('reports IRI shapes that target the same class on each of their node shapes', () => {
         const { shapes, problems } = readShapes(`${SHAPE_PREFIXES}
-:Shared a shx:IriShape ; shx:localPart "{rdfs:label|pascal}" .
-:A a sh:NodeShape ; sh:targetClass owl:Class ; shx:iri :Shared .
-:B a sh:NodeShape ; sh:targetClass owl:Class ; shx:iri :Shared .
-:C a sh:NodeShape ; sh:targetClass owl:Class, skos:Concept ; shx:iri [ shx:localPart "{rdfs:label|camel}" ] .
-:D a sh:NodeShape ; sh:targetClass skos:ConceptScheme ; shx:iri [ shx:localPart "{rdfs:label|kebab}" ] .
+:Shared a mint:IriShape ; mint:localPart "{rdfs:label|pascal}" .
+:A a sh:NodeShape ; sh:targetClass owl:Class ; mint:iri :Shared .
+:B a sh:NodeShape ; sh:targetClass owl:Class ; mint:iri :Shared .
+:C a sh:NodeShape ; sh:targetClass owl:Class, skos:Concept ; mint:iri [ mint:localPart "{rdfs:label|camel}" ] .
+:D a sh:NodeShape ; sh:targetClass skos:ConceptScheme ; mint:iri [ mint:localPart "{rdfs:label|kebab}" ] .
 `);
 
         expect(shapes.shapes).toHaveLength(3);
@@ -131,18 +131,16 @@ PREFIX shx11: <${UNSUPPORTED_NAMESPACE}>
         expect(problems[0].message).toContain(`<${OWL.Class}>`);
     });
 
-    it('reports namespaces and severities an IRI shape cannot have', () => {
+    it('reports namespaces an IRI shape cannot have', () => {
         const { shapes, problems } = readShapes(`${SHAPE_PREFIXES}
-:BlankNamespace a sh:NodeShape ; sh:targetClass owl:Class ; shx:iri [ shx:localPart "x" ; shx:namespace [] ] .
-:NoNamespace a sh:NodeShape ; sh:targetClass owl:Class ; shx:iri [ shx:localPart "x" ; shx:namespace <https://example.org/x> ] .
-:UnknownSeverity a sh:NodeShape ; sh:targetClass owl:Class ; shx:iri [ shx:localPart "x" ; shx:severity sh:Fatal ] .
+:BlankNamespace a sh:NodeShape ; sh:targetClass owl:Class ; mint:iri [ mint:localPart "x" ; mint:namespace [] ] .
+:NoNamespace a sh:NodeShape ; sh:targetClass owl:Class ; mint:iri [ mint:localPart "x" ; mint:namespace <https://example.org/x> ] .
 `);
 
         expect(problems.map(problem => [problem.code, problem.focusNode.replace(SHAPES_NAMESPACE, '')])).toEqual([
             ['InvalidIriShape', 'BlankNamespace'],
-            ['InvalidIriShape', 'NoNamespace'],
-            ['InvalidIriShape', 'UnknownSeverity']
+            ['InvalidIriShape', 'NoNamespace']
         ]);
-        expect(shapes.shapes.map(shape => [shape.nodeShapes[0].replace(SHAPES_NAMESPACE, ''), shape.severity])).toEqual([['UnknownSeverity', SH.Warning]]);
+        expect(shapes.shapes).toEqual([]);
     });
 });
