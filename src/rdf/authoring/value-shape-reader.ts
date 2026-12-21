@@ -245,13 +245,7 @@ export class ValueShapeReader {
      * @returns The templates it reads.
      */
     private static _getReadTemplates(node: TemplateNode, nodes: readonly TemplateNode[]): TemplateNode[] {
-        const templates = node.kind === 'iri' ? [node.shape.localPart] : [node.shape.lexicalForm];
-
-        if (node.kind === 'iri' && node.shape.namespace?.kind === 'template') {
-            templates.push(node.shape.namespace.template);
-        }
-
-        const predicates = new Set(templates.flatMap(template => template.getSubjectPredicates()));
+        const predicates = new Set(node.kind === 'iri' ? node.shape.getSubjectPredicates() : node.shape.lexicalForm.getSubjectPredicates());
         const readsIri = node.kind === 'value' && node.shape.readsThis;
 
         return nodes.filter(other => other.kind === 'value' ? predicates.has(other.shape.path) : readsIri);
