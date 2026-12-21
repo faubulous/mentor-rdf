@@ -1868,7 +1868,7 @@ mint:iri a owl:ObjectProperty , rdf:Property ;
 
 mint:localPart a owl:DatatypeProperty , rdf:Property ;
 	rdfs:label "local part"@en ;
-	rdfs:comment "Template for the local part of the IRI: literal text with slots in braces. A slot reads values along a property path from the named resource, e.g. {rdfs:label|pascal} or {^sh:property}, or is one of {counter|6}, {uuid} and {ulid}. Transforms follow the path after '|': pascal, camel, snake, kebab, lower, upper, ascii, digits, iri, namespace. A slot whose path starts with rdf:type reads the most specific type under the targets of the node shape."@en ;
+	rdfs:comment "Template for the local part of the IRI: literal text with slots in braces. A slot reads values along a property path from the named resource, e.g. {rdfs:label|pascal} or {^sh:property}, or is one of {counter|6}, {uuid} and {ulid}; {name:} is the namespace of a prefix declared in the shape graph. Transforms follow the path after '|': pascal, camel, snake, kebab, lower, upper, ascii, digits, iri, namespace. A slot whose path starts with rdf:type reads the most specific type under the targets of the node shape."@en ;
 	rdfs:domain mint:IriShape ;
 	rdfs:range xsd:string ;
 	rdfs:isDefinedBy <https://w3id.org/mentor-vscode/mint> .

@@ -48,4 +48,10 @@ export interface IriValidationResult {
      * The value the property should have, where the statements tell it.
      */
     readonly expectedValue?: rdfjs.Term;
+
+    /**
+     * For `UndeclaredPrefix`, the prefix a template reads with `{prefix:ex}` that the document does
+     * not declare.
+     */
+    readonly prefix?: string;
 }

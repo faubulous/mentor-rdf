@@ -6,8 +6,7 @@ import { IriShapeNamespace } from "./iri-shape-namespace";
 import { IriShapeProblem } from "./iri-shape-problem";
 import { IriShapeReport } from "./iri-shape-report";
 import { IriShapeSet } from "./iri-shape-set";
-import { IriTemplate } from "./iri-template";
-import { IriTemplateSyntaxError } from "./iri-template-syntax-error";
+import { IriTemplateReader } from "./iri-template-reader";
 import { ValueShapeReader } from "./value-shape-reader";
 
 /**
@@ -183,25 +182,22 @@ export class IriShapeReader {
             return undefined;
         }
 
-        try {
-            return new IriShape({
-                id: iriShape.value,
-                nodeShapes: nodeShapes.map(nodeShape => nodeShape.value),
-                targetClasses: [...new Set(targetClasses)],
-                targetClassesByNodeShape,
-                namespace: IriShapeReader._getNamespace(namespaces[0], prefixes),
-                localPart: IriTemplate.parse(localParts[0].value, 'localPart', prefixes),
-                language: graph.getObjects(iriShape, MINT.language)[0]?.value
-            });
-        } catch (error) {
-            if (error instanceof IriTemplateSyntaxError) {
-                problems.push({ code: 'InvalidIriTemplate', focusNode, message: error.message });
+        const namespace = IriShapeReader._readNamespace(namespaces[0], prefixes, focusNode, problems);
+        const localPart = IriTemplateReader.read(localParts[0], MINT.localPart, 'localPart', prefixes, focusNode, problems);
 
-                return undefined;
-            }
-
-            throw error;
+        if (namespace === null || !localPart) {
+            return undefined;
         }
+
+        return new IriShape({
+            id: iriShape.value,
+            nodeShapes: nodeShapes.map(nodeShape => nodeShape.value),
+            targetClasses: [...new Set(targetClasses)],
+            targetClassesByNodeShape,
+            namespace,
+            localPart,
+            language: graph.getObjects(iriShape, MINT.language)[0]?.value
+        });
     }
 
     /**
@@ -247,13 +243,15 @@ export class IriShapeReader {
     }
 
     /**
-     * Get the namespace of an IRI shape: an IRI is fixed, a string is a template.
+     * Read the namespace of an IRI shape: an IRI is fixed, a string is a template.
      * @param term The value of `mint:namespace`, if any.
      * @param prefixes The namespaces of the prefixes of the shape graph.
-     * @returns The namespace, or `undefined` when there is none.
-     * @throws {IriTemplateSyntaxError} When the namespace is a template that cannot be parsed.
+     * @param focusNode The shape a problem is reported for.
+     * @param problems The problems found, to add to.
+     * @returns The namespace; `undefined` when there is none, `null` when it is a template that
+     * cannot be parsed.
      */
-    private static _getNamespace(term: rdfjs.Term | undefined, prefixes: Readonly<Record<string, string>>): IriShapeNamespace | undefined {
+    private static _readNamespace(term: rdfjs.Term | undefined, prefixes: Readonly<Record<string, string>>, focusNode: string, problems: IriShapeProblem[]): IriShapeNamespace | undefined | null {
         if (!term) {
             return undefined;
         }
@@ -262,7 +260,9 @@ export class IriShapeReader {
             return { kind: 'fixed', iri: term.value };
         }
 
-        return { kind: 'template', template: IriTemplate.parse(term.value, 'namespace', prefixes) };
+        const template = IriTemplateReader.read(term, MINT.namespace, 'namespace', prefixes, focusNode, problems);
+
+        return template ? { kind: 'template', template } : null;
     }
 }
 

@@ -88,6 +88,20 @@ describe("IriShapeReader", () => {
         ]);
     });
 
+    it('reports a template that cannot be parsed at its value and the text that cannot be parsed', () => {
+        const { problems } = readShapes(`${SHAPE_PREFIXES}
+:EquipmentShape a sh:NodeShape ; sh:targetClass owl:Class ;
+    mint:iri [ mint:namespace "{prefix:}{counter}/" ; mint:localPart "{rdfs:label|rascal}" ] ;
+    sh:property [ sh:path skos:notation ; mint:value [ mint:lexicalForm "Q-{couter|4}" ] ] .
+`);
+
+        expect(problems.map(problem => [problem.path, problem.value?.value.slice(problem.start, problem.end), problem.message])).toEqual([
+            [MINT.namespace, '{counter}', 'A namespace takes no {counter}.'],
+            [MINT.localPart, 'rascal', "'rascal' is not a transform."],
+            [MINT.lexicalForm, 'couter', "'couter' is not a slot: did you mean {counter}?"]
+        ]);
+    });
+
     it('reports each term of the minting vocabulary it does not know once, and reads the rest of the shape', () => {
         const { shapes, problems } = readShapes(`${SHAPE_PREFIXES}
 mint:Rule rdfs:subClassOf mint:IriShape .

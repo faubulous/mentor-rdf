@@ -3,8 +3,7 @@ import { SH, MINT } from "../../ontologies";
 import { QuadIndex } from "../quad-index";
 import { IriShape } from "./iri-shape";
 import { IriShapeProblem } from "./iri-shape-problem";
-import { IriTemplate } from "./iri-template";
-import { IriTemplateSyntaxError } from "./iri-template-syntax-error";
+import { IriTemplateReader } from "./iri-template-reader";
 import { ValueShape } from "./value-shape";
 
 /**
@@ -111,28 +110,24 @@ export class ValueShapeReader {
             return undefined;
         }
 
-        try {
-            return new ValueShape({
-                id: valueShape.value,
-                propertyShape: focusNode,
-                targetClassesByNodeShape,
-                path: paths[0].value,
-                lexicalForm: IriTemplate.parse(lexicalForms[0].value, 'value', prefixes),
-                makesIri: graph.getObjects(propertyShape, SH.nodeKind).some(kind => kind.value === SH.IRI),
-                datatype: graph.getObjects(propertyShape, SH.datatype).find(datatype => datatype.termType === 'NamedNode')?.value,
-                unique: graph.getObjects(valueShape, MINT.unique).some(unique => unique.value === 'true' || unique.value === '1'),
-                reportsPending: !graph.getObjects(propertyShape, SH.minCount).some(minCount => Number.parseInt(minCount.value, 10) >= 1),
-                language: graph.getObjects(valueShape, MINT.language)[0]?.value
-            });
-        } catch (error) {
-            if (error instanceof IriTemplateSyntaxError) {
-                problems.push({ code: 'InvalidIriTemplate', focusNode, message: error.message });
+        const lexicalForm = IriTemplateReader.read(lexicalForms[0], MINT.lexicalForm, 'value', prefixes, focusNode, problems);
 
-                return undefined;
-            }
-
-            throw error;
+        if (!lexicalForm) {
+            return undefined;
         }
+
+        return new ValueShape({
+            id: valueShape.value,
+            propertyShape: focusNode,
+            targetClassesByNodeShape,
+            path: paths[0].value,
+            lexicalForm,
+            makesIri: graph.getObjects(propertyShape, SH.nodeKind).some(kind => kind.value === SH.IRI),
+            datatype: graph.getObjects(propertyShape, SH.datatype).find(datatype => datatype.termType === 'NamedNode')?.value,
+            unique: graph.getObjects(valueShape, MINT.unique).some(unique => unique.value === 'true' || unique.value === '1'),
+            reportsPending: !graph.getObjects(propertyShape, SH.minCount).some(minCount => Number.parseInt(minCount.value, 10) >= 1),
+            language: graph.getObjects(valueShape, MINT.language)[0]?.value
+        });
     }
 
     /**
