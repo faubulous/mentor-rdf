@@ -8,6 +8,7 @@ export * from "./indexed-graph";
 export * from "./individual-repository";
 export * from "./property-path-evaluator";
 export * from "./property-path-step";
+export * from "./property-path-syntax-error";
 export * from "./property-repository";
 export * from "./quad-index";
 export * from "./reasoners/owl-reasoner";

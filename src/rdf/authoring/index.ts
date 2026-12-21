@@ -18,6 +18,7 @@ export * from "./iri-template-context";
 export * from "./iri-template-failure-reason";
 export * from "./iri-template-kind";
 export * from "./iri-template-part";
+export * from "./iri-template-reader";
 export * from "./iri-template-syntax-error";
 export * from "./iri-template-transforms";
 export * from "./iri-validation-options";

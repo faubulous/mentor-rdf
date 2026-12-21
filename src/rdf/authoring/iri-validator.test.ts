@@ -121,6 +121,17 @@ skos:Concept a owl:Class ; rdfs:label "Concept" .
         expect(new IriValidator(SHAPES).validate(document).map(describeResult)).toEqual(['MissingIriNamespace - - sh:Warning']);
     });
 
+    it('reports a prefix the namespace reads that the document does not declare', () => {
+        const validator = new IriValidator(readShapes(`${SHAPE_PREFIXES}
+:ClassShape a sh:NodeShape ;
+    sh:targetClass owl:Class ;
+    mint:iri [ a mint:IriShape ; mint:namespace "{prefix:docs}" ; mint:localPart "{rdfs:label|pascal}" ] .
+`).shapes);
+        const [result] = validator.validate(parseTurtle(`${DOCUMENT_PREFIXES}:Pump a owl:Class ; rdfs:label "pump" .`));
+
+        expect(result).toMatchObject({ code: 'UndeclaredPrefix', prefix: 'docs', message: "The IRI cannot be made: the document declares no prefix 'docs:'." });
+    });
+
     it('validates nothing without shapes', () => {
         expect(validate(':x a owl:Class .', new IriValidator(readShapes(SHAPE_PREFIXES).shapes))).toEqual([]);
     });
@@ -253,6 +264,15 @@ describe("IriValidator, value shapes", () => {
             'NonconformingValue :E4 "EQ-4" sh:Warning',
             'PendingValue :Unnumbered - sh:Warning'
         ]);
+    });
+
+    it('makes a value in the namespace of a prefix of the shape graph', () => {
+        const validator = createValidator(`
+:EquipmentShape a sh:NodeShape ; sh:targetClass <${PLANT_NAMESPACE}Equipment> ;
+    sh:property [ sh:path rdfs:seeAlso ; sh:nodeKind sh:IRI ; mint:value [ mint:lexicalForm "{:}docs/{$this|digits}" ] ] .
+`);
+
+        expect(validate(':E2 a :Equipment .', validator)).toEqual(['PendingValue :E2 https://example.org/shapes#docs/2 sh:Warning']);
     });
 
     it('leaves a missing value to SHACL when the property shape requires one', () => {

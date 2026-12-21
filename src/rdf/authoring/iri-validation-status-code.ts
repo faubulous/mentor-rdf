@@ -9,6 +9,7 @@ export type IriValidationStatusCode =
     | 'AmbiguousIriTemplate'
     | 'InvalidIri'
     | 'MissingIriNamespace'
+    | 'UndeclaredPrefix'
     | 'IriShapeConflict'
     | 'PendingValue'
     | 'NonconformingValue'

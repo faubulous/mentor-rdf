@@ -88,6 +88,55 @@ describe("IriTemplate", () => {
                 expect(() => parse(source, kind), source).toThrow(message);
             }
         });
+
+        it('gives the namespace of a prefix declared where the template is written', () => {
+            const template = parse('{rdfs:}{$this}', 'value');
+
+            expect(template.parts[0]).toEqual({ kind: 'text', text: PREFIXES.rdfs });
+            expect(() => parse('{docs:}{$this}', 'value')).toThrow("The prefix 'docs:' is not declared.");
+            expect(() => parse('{rdfs:|pascal}', 'value')).toThrow('takes no options');
+        });
+
+        it('tells the prefixes it uses where it is written', () => {
+            expect(IriTemplate.getPrefixes('{docs:}{$this}-{rdfs:label@en|pascal}-{^sh:property/skos:notation}-{prefix:ex}{counter}-{docs:}')).toEqual(['docs', 'rdfs', 'sh', 'skos']);
+            expect(IriTemplate.getPrefixes('{rdfs:label')).toEqual([]);
+        });
+
+        it('takes a single word for a misspelled slot name, not for a path', () => {
+            expect(() => parse('Q-{couter|4}')).toThrow("'couter' is not a slot: did you mean {counter}?");
+            expect(() => parse('{label}')).toThrow("'label' is neither a slot nor a path");
+            expect(parse('{a}').parts[0]).toMatchObject({ kind: 'path', readsType: true });
+        });
+
+        it('tells where in the template the text that cannot be parsed is', () => {
+            const cases: [string, IriTemplateKind, string][] = [
+                ['{rdfx:label|pascal}', 'localPart', 'rdfx:'],
+                ['{ rdfs:label | rascal }', 'localPart', 'rascal'],
+                ['{rdfs:label|pascal|iri}', 'localPart', 'iri'],
+                ['Q-{couter|4}', 'localPart', 'couter'],
+                ['{counter|4|5}', 'localPart', '5'],
+                ['{counter|x}', 'localPart', 'x'],
+                ['{uuid|pascal|ascii}', 'localPart', 'pascal|ascii'],
+                ['{counter}-{counter}', 'localPart', '{counter}'],
+                ['x-{base}-y', 'localPart', '{base}'],
+                ['C-{rdfs:label', 'localPart', '{rdfs:label'],
+                ['C}', 'localPart', '}'],
+                ['C-{}', 'localPart', '{}'],
+                ['', 'localPart', '']
+            ];
+
+            for (const [source, kind, marked] of cases) {
+                let error: IriTemplateSyntaxError | undefined;
+
+                try {
+                    parse(source, kind);
+                } catch (thrown) {
+                    error = thrown as IriTemplateSyntaxError;
+                }
+
+                expect(error && source.slice(error.start, error.end), source).toBe(marked);
+            }
+        });
     });
 
     describe("evaluate", () => {
@@ -128,7 +177,7 @@ describe("IriTemplate", () => {
         it('fills namespace slots from the document', () => {
             expect(parse('{prefix:}x/', 'namespace').evaluate(getContext('Pump'))).toEqual({ kind: 'text', text: `${PLANT_NAMESPACE}x/` });
             expect(parse('{base}', 'namespace').evaluate(getContext('Pump'))).toEqual({ kind: 'text', text: 'https://example.org/base/' });
-            expect(parse('{prefix:ex}', 'namespace').evaluate(getContext('Pump'))).toEqual({ kind: 'pending', slot: 'prefix:ex' });
+            expect(parse('{prefix:ex}', 'namespace').evaluate(getContext('Pump'))).toEqual({ kind: 'undeclared-prefix', prefix: 'ex' });
             expect(parse('{skos:inScheme|iri}/', 'namespace').evaluate(getContext('C000041'))).toEqual({ kind: 'text', text: 'https://example.org/schemes/plant/' });
         });
     });

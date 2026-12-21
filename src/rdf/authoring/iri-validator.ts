@@ -173,6 +173,8 @@ export class IriValidator {
                 return { code: 'AmbiguousIriTemplate', focusNode, severity: SH.Warning, sourceShape, message: `The IRI cannot be made: {${status.slot}} has several values (${status.values.join(', ')}).` };
             case 'invalid':
                 return { code: 'InvalidIri', focusNode, severity: SH.Warning, sourceShape, message: `'${status.text}' cannot be the ${status.part === 'namespace' ? 'namespace' : 'local part'} of an IRI.` };
+            case 'undeclared-prefix':
+                return { code: 'UndeclaredPrefix', focusNode, severity: SH.Warning, sourceShape, prefix: status.prefix, message: `The IRI cannot be made: the document declares no prefix '${status.prefix}:'.` };
             case 'no-namespace':
                 return { code: 'MissingIriNamespace', severity: SH.Warning, sourceShape, message: 'No IRIs can be made in this document: it declares no empty prefix and no base, and the IRI shape names no namespace.' };
         }
@@ -210,6 +212,8 @@ export class IriValidator {
                 return valueShape.reportsPending ? { code: 'PendingValue', focusNode, severity: SH.Warning, valueShape, message: `The value of ${property} cannot be made yet: {${status.slot}} has no value.` } : undefined;
             case 'ambiguous':
                 return { code: 'AmbiguousValueTemplate', focusNode, severity: SH.Warning, valueShape, message: `The value of ${property} cannot be made: {${status.slot}} has several values (${status.values.join(', ')}).` };
+            case 'undeclared-prefix':
+                return { code: 'UndeclaredPrefix', focusNode, severity: SH.Warning, valueShape, prefix: status.prefix, message: `The value of ${property} cannot be made: the document declares no prefix '${status.prefix}:'.` };
             case 'invalid':
                 return { code: 'InvalidIri', focusNode, severity: SH.Warning, valueShape, message: `'${status.text}' cannot be the IRI of the value of ${property}: it is not an absolute IRI.` };
         }
