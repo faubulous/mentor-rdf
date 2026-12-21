@@ -1,4 +1,5 @@
 export * from "./class-ancestry";
+export * from "./counter-allocator";
 export * from "./incremental-iri-validator";
 export * from "./iri-generation-result";
 export * from "./iri-shape";
@@ -23,7 +24,6 @@ export * from "./iri-validation-options";
 export * from "./iri-validation-result";
 export * from "./iri-validation-status-code";
 export * from "./iri-validator";
-export * from "./minting-counters";
 export * from "./target-class-index";
 export * from "./target-class-match";
 export * from "./value-generation-result";
